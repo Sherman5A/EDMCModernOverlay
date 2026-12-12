@@ -20,6 +20,7 @@ from overlay_client.developer_helpers import DeveloperHelperController
 from overlay_client.plugin_group_clear import parse_clear_targets
 from overlay_client.plugin_group_filter import PluginGroupVisibilityFilter
 from overlay_client.overlay_client import CLIENT_DIR, DEV_MODE_ENV_VAR, OverlayWindow, _CLIENT_LOGGER, apply_log_level_hint
+from overlay_client.logging_utils import resolve_state_dir
 from overlay_client.window_tracking import create_elite_window_tracker
 from overlay_plugin.plugin_group_resolver import PluginGroupResolver
 
@@ -63,7 +64,19 @@ def resolve_port_file(args_port: Optional[str]) -> Path:
     state_dir = os.getenv("EDMC_OVERLAY_STATE_DIR")
     if state_dir:
         return (Path(state_dir).expanduser() / "port.json").resolve()
-    return (Path(__file__).resolve().parent.parent / "port.json").resolve()
+    return (resolve_state_dir() / "port.json").resolve()
+
+
+def _resolve_state_file(name: str) -> Path:
+    target = resolve_state_dir() / name
+    legacy = CLIENT_DIR.parent / name
+    if not target.exists() and legacy.is_file():
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(legacy.read_bytes())
+        except OSError as exc:
+            _CLIENT_LOGGER.warning("Unable to migrate runtime config from %s to %s: %s", legacy, target, exc)
+    return target
 
 
 def _diagnostics_enabled(initial: InitialClientSettings) -> bool:
@@ -208,7 +221,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     port_file = resolve_port_file(args.port_file)
-    settings_path = (CLIENT_DIR.parent / "overlay_settings.json").resolve()
+    settings_path = _resolve_state_file("overlay_settings.json")
     initial_settings = load_initial_settings(settings_path)
     _record_log_level_hint(initial_settings, port_file)
     apply_log_level_hint(initial_settings.edmc_log_level, source=initial_settings.edmc_log_level_source)
@@ -219,9 +232,9 @@ def main(argv: Optional[list[str]] = None) -> int:
             initial_settings.edmc_log_level_name or initial_settings.edmc_log_level or "INFO",
         )
         initial_settings.show_debug_overlay = False
-    debug_config_path = (CLIENT_DIR.parent / "debug.json").resolve()
+    debug_config_path = _resolve_state_file("debug.json")
     troubleshooting_config = load_troubleshooting_config(debug_config_path, enabled=diagnostics_enabled)
-    dev_settings_path = (CLIENT_DIR.parent / "dev_settings.json").resolve()
+    dev_settings_path = _resolve_state_file("dev_settings.json")
     dev_settings = load_dev_settings(dev_settings_path)
     if not diagnostics_enabled:
         _CLIENT_LOGGER.debug(

@@ -101,7 +101,7 @@ if __package__:
     from .EDMCOverlay.edmcoverlay import normalise_legacy_payload
     from .group_cache import GroupPlacementCache
     from .overlay_client import env_overrides as env_overrides_helper
-    from .overlay_client.logging_utils import resolve_state_dir
+    from .overlay_client.logging_utils import resolve_logs_dir, resolve_state_dir
 else:  # pragma: no cover - EDMC loads as top-level module
     from version import __version__ as MODERN_OVERLAY_VERSION, DEV_MODE_ENV_VAR, is_dev_build
     from overlay_plugin.lifecycle import LifecycleTracker
@@ -177,7 +177,7 @@ else:  # pragma: no cover - EDMC loads as top-level module
     from EDMCOverlay.edmcoverlay import normalise_legacy_payload
     from group_cache import GroupPlacementCache
     import overlay_client.env_overrides as env_overrides_helper
-    from overlay_client.logging_utils import resolve_state_dir
+    from overlay_client.logging_utils import resolve_logs_dir, resolve_state_dir
 
 PLUGIN_NAME = "EDMCModernOverlay"
 PLUGIN_VERSION = MODERN_OVERLAY_VERSION
@@ -546,8 +546,6 @@ class _PluginRuntime:
         self._payload_log_handler: Optional[logging.Handler] = None
         self._log_retention_override: Optional[int] = None
         self._plugin_prefix_map: Dict[str, str] = self._load_plugin_prefix_map()
-        self._payload_filter_path = self.plugin_dir / "debug.json"
-        self._dev_settings_path = self.plugin_dir / "dev_settings.json"
         self._payload_filter_mtime: Optional[float] = None
         self._dev_settings_mtime: Optional[float] = None
         self._payload_filter_excludes: Set[str] = set()
@@ -559,6 +557,12 @@ class _PluginRuntime:
         self._capture_client_stderrout: bool = False
         self._dev_settings: Dict[str, Any] = deepcopy(DEFAULT_DEV_SETTINGS)
         self._state_dir = resolve_state_dir()
+        self._payload_filter_path = self._state_dir / "debug.json"
+        self._legacy_payload_filter_path = self.plugin_dir / "debug.json"
+        self._dev_settings_path = self._state_dir / "dev_settings.json"
+        self._legacy_dev_settings_path = self.plugin_dir / "dev_settings.json"
+        self._migrate_runtime_config(self._legacy_payload_filter_path, self._payload_filter_path)
+        self._migrate_runtime_config(self._legacy_dev_settings_path, self._dev_settings_path)
         port_file_override = os.environ.get("EDMC_OVERLAY_PORT_FILE")
         self._port_file_path = (
             Path(port_file_override).expanduser().resolve()
@@ -587,8 +591,6 @@ class _PluginRuntime:
         self._command_helper_prefix: Optional[str] = None
         self._controller_active_group: Optional[Tuple[str, str]] = None
         self._prefs_worker = PrefsWorker(self._lifecycle, LOGGER)
-        register_grouping_store(self.plugin_dir / "overlay_groupings.json")
-        ensure_runtime_command_groups(logger=LOGGER)
         self._groupings_user_path = self._state_dir / "overlay_groupings.user.json"
         legacy_groupings_path = self.plugin_dir / "overlay_groupings.user.json"
         if not self._groupings_user_path.exists() and legacy_groupings_path.is_file():
@@ -598,6 +600,11 @@ class _PluginRuntime:
                 migration_path.replace(self._groupings_user_path)
             except OSError as exc:
                 LOGGER.warning("Unable to migrate user groupings from %s: %s", legacy_groupings_path, exc)
+        register_grouping_store(
+            self.plugin_dir / "overlay_groupings.json",
+            user_path=self._groupings_user_path,
+        )
+        ensure_runtime_command_groups(logger=LOGGER)
         self._plugin_group_state = PluginGroupStateManager(
             shipped_path=self.plugin_dir / "overlay_groupings.json",
             user_path=self._groupings_user_path,
@@ -928,6 +935,16 @@ class _PluginRuntime:
         target.write_text(json.dumps(data, indent=2), encoding="utf-8")
         _log(f"Wrote port.json with port {self.broadcaster.port} (plugin version {PLUGIN_VERSION})")
 
+    @staticmethod
+    def _migrate_runtime_config(source: Path, target: Path) -> None:
+        if target.exists() or not source.is_file():
+            return
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(source.read_bytes())
+        except OSError as exc:
+            LOGGER.warning("Unable to migrate runtime config from %s to %s: %s", source, target, exc)
+
     def _delete_port_file(self) -> None:
         try:
             self._port_file_path.unlink()
@@ -1084,22 +1101,7 @@ class _PluginRuntime:
             self._rebroadcast_last_config()
 
     def _resolve_payload_logs_dir(self) -> Path:
-        plugin_root = self.plugin_dir.resolve()
-        candidates = []
-        parents = plugin_root.parents
-        if len(parents) >= 2:
-            candidates.append(parents[1] / "logs")
-        if len(parents) >= 1:
-            candidates.append(parents[0] / "logs")
-        candidates.append(Path.cwd() / "logs")
-        for base in candidates:
-            try:
-                target = base / PAYLOAD_LOG_DIR_NAME
-                target.mkdir(parents=True, exist_ok=True)
-                return target
-            except OSError:
-                continue
-        return plugin_root
+        return resolve_logs_dir(self.plugin_dir, log_dir_name=PAYLOAD_LOG_DIR_NAME)
 
     def _ensure_default_debug_config(self) -> bool:
         template = DEFAULT_DEBUG_CONFIG

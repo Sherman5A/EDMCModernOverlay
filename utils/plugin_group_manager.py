@@ -43,6 +43,7 @@ from overlay_plugin.overlay_api import (
     define_plugin_group,
     register_grouping_store,
 )
+from overlay_client.logging_utils import resolve_logs_dir, resolve_state_dir
 
 try:
     from overlay_client.plugin_overrides import PluginOverrideManager
@@ -53,13 +54,29 @@ except Exception as exc:  # pragma: no cover - manager required for runtime
 LOG = logging.getLogger("plugin-group-manager")
 LOG.addHandler(logging.NullHandler())
 
+STATE_DIR = resolve_state_dir()
+
+
+def _state_file(name: str) -> Path:
+    target = STATE_DIR / name
+    legacy = ROOT_DIR / name
+    if not target.exists() and legacy.is_file():
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(legacy.read_bytes())
+        except OSError as exc:
+            LOG.warning("Unable to migrate runtime file from %s to %s: %s", legacy, target, exc)
+    return target
+
+
 GROUPINGS_PATH = ROOT_DIR / "overlay_groupings.json"
-DEBUG_CONFIG_PATH = ROOT_DIR / "debug.json"
-SETTINGS_PATH = ROOT_DIR / "overlay_settings.json"
-TRACE_LOG_PATH = Path(__file__).resolve().with_name("plugin_group_manager_context.log")
-PORT_PATH = ROOT_DIR / "port.json"
+USER_GROUPINGS_PATH = _state_file("overlay_groupings.user.json")
+DEBUG_CONFIG_PATH = _state_file("debug.json")
+SETTINGS_PATH = _state_file("overlay_settings.json")
+TRACE_LOG_PATH = resolve_logs_dir(ROOT_DIR) / "plugin_group_manager_context.log"
+PORT_PATH = STATE_DIR / "port.json"
 PAYLOAD_STORE_DIR = ROOT_DIR / "payload_store"
-PAYLOAD_CACHE_PATH = ROOT_DIR / "utils" / "new-payloads.json"
+PAYLOAD_CACHE_PATH = STATE_DIR / "new-payloads.json"
 PAYLOAD_LOG_DIR_NAME = "EDMCModernOverlay"
 PAYLOAD_LOG_BASENAMES = ("overlay-payloads.log", "overlay_payloads.log")
 ANCHOR_CHOICES = ("nw", "ne", "sw", "se", "center", "top", "bottom", "left", "right")
@@ -547,16 +564,29 @@ def _format_id_prefix_entries(entries: Sequence[PrefixEntry]) -> str:
 class GroupConfigStore:
     """Helper around overlay_groupings.json mutations."""
 
-    def __init__(self, path: Path) -> None:
-        self._path = path
+    def __init__(self, path: Path, *, user_path: Optional[Path] = None) -> None:
+        self._base_path = path if user_path is not None else None
+        self._path = user_path or path
         # RLock avoids deadlocks when save() is called from other locked methods.
         self._lock = threading.RLock()
         self._data: Dict[str, MutableMapping[str, object]] = {}
-        self._mtime: Optional[float] = None
-        register_grouping_store(self._path)
+        self._mtime: object = None
+        if user_path is not None:
+            register_grouping_store(path, user_path=user_path)
+        else:
+            register_grouping_store(path)
         self._load()
 
-    def _current_mtime(self) -> Optional[float]:
+    def _current_mtime(self) -> object:
+        if self._base_path is not None:
+            signatures = []
+            for path in (self._base_path, self._path):
+                try:
+                    stat = path.stat()
+                    signatures.append((stat.st_mtime_ns, stat.st_size))
+                except OSError:
+                    signatures.append(None)
+            return tuple(signatures)
         try:
             return self._path.stat().st_mtime
         except OSError:
@@ -568,6 +598,17 @@ class GroupConfigStore:
             self._mtime = self._current_mtime()
 
     def _load_unlocked(self) -> None:
+        if self._base_path is not None:
+            from overlay_plugin.groupings_loader import GroupingsLoader
+
+            data: Mapping[str, object] = GroupingsLoader(self._base_path, self._path).load()
+            cleaned: Dict[str, MutableMapping[str, object]] = {}
+            for plugin_name, payload in data.items():
+                if not isinstance(plugin_name, str) or plugin_name.startswith("_") or not isinstance(payload, Mapping):
+                    continue
+                cleaned[plugin_name] = self._normalise_plugin_entry(dict(payload))
+            self._data = cleaned
+            return
         try:
             raw_text = self._path.read_text(encoding="utf-8")
         except FileNotFoundError:
@@ -854,7 +895,23 @@ class GroupConfigStore:
     def save(self) -> None:
         with self._lock:
             ordered = {name: self._data[name] for name in sorted(self._data.keys())}
-            self._path.write_text(json.dumps(ordered, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            payload: Mapping[str, object] = ordered
+            if self._base_path is not None:
+                from overlay_plugin.groupings_diff import diff_groupings
+
+                shipped = json.loads(self._base_path.read_text(encoding="utf-8"))
+                payload = diff_groupings(shipped, ordered)
+                try:
+                    old_user = json.loads(self._path.read_text(encoding="utf-8"))
+                except FileNotFoundError:
+                    old_user = {}
+                if isinstance(old_user, Mapping):
+                    payload = {
+                        **payload,
+                        **{key: value for key, value in old_user.items() if isinstance(key, str) and key.startswith("_")},
+                    }
+                self._path.parent.mkdir(parents=True, exist_ok=True)
+            self._path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
             self._mtime = self._current_mtime()
 
     def list_groups(self) -> List[str]:
@@ -2198,7 +2255,7 @@ class PluginGroupManagerApp:
         except FileNotFoundError:
             pass
         self._payload_store = NewPayloadStore(cache_path)
-        self._group_store = GroupConfigStore(GROUPINGS_PATH)
+        self._group_store = GroupConfigStore(GROUPINGS_PATH, user_path=USER_GROUPINGS_PATH)
         self._queue: "queue.Queue[Tuple[str, object]]" = queue.Queue()
         self._watcher: Optional[PayloadWatcher] = None
         self._gather_thread: Optional[LogGatherer] = None

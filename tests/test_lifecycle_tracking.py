@@ -160,6 +160,10 @@ def test_port_file_is_written_to_user_state_directory(monkeypatch, tmp_path):
     plugin_dir.mkdir()
     legacy_groupings = plugin_dir / "overlay_groupings.user.json"
     legacy_groupings.write_text('{"legacy": true}', encoding="utf-8")
+    legacy_debug = plugin_dir / "debug.json"
+    legacy_debug.write_text('{"legacy_debug": true}', encoding="utf-8")
+    legacy_dev_settings = plugin_dir / "dev_settings.json"
+    legacy_dev_settings.write_text('{"legacy_dev": true}', encoding="utf-8")
     runtime = _make_runtime(monkeypatch, plugin_dir)
     runtime._preferences.dev_mode = False
 
@@ -175,6 +179,13 @@ def test_port_file_is_written_to_user_state_directory(monkeypatch, tmp_path):
     )
     assert runtime._groupings_user_path == port_file.parent / "overlay_groupings.user.json"
     assert json.loads(runtime._groupings_user_path.read_text(encoding="utf-8"))["legacy"] is True
+    assert runtime._payload_filter_path == port_file.parent / "debug.json"
+    assert runtime._payload_filter_path.read_text(encoding="utf-8") == legacy_debug.read_text(encoding="utf-8")
+    assert runtime._dev_settings_path == port_file.parent / "dev_settings.json"
+    assert runtime._dev_settings_path.read_text(encoding="utf-8") == legacy_dev_settings.read_text(encoding="utf-8")
+    assert runtime._resolve_payload_logs_dir() == (
+        state_home / "EDMarketConnector" / "logs" / "EDMCModernOverlay"
+    )
     assert runtime._controller_pid_path == port_file.parent / "overlay_controller.pid"
     assert not (plugin_dir / "port.json").exists()
 

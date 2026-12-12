@@ -42,3 +42,22 @@ def test_update_group_lowercases_matching_prefixes(tmp_path):
 
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["MyPlugin"]["matchingPrefixes"] == ["bar-"]
+
+
+def test_group_store_user_layer_leaves_shipped_file_unchanged(tmp_path):
+    shipped_path = tmp_path / "overlay_groupings.json"
+    shipped = {
+        "PluginX": {
+            "matchingPrefixes": ["pluginx-"],
+            "idPrefixGroups": {"Alerts": {"idPrefixes": ["pluginx-alert-"]}},
+        }
+    }
+    shipped_path.write_text(json.dumps(shipped), encoding="utf-8")
+    user_path = tmp_path / "state" / "overlay_groupings.user.json"
+    store = GroupConfigStore(shipped_path, user_path=user_path)
+
+    store.update_grouping("PluginX", "Alerts", anchor="se")
+
+    assert json.loads(shipped_path.read_text(encoding="utf-8")) == shipped
+    override = json.loads(user_path.read_text(encoding="utf-8"))
+    assert override["PluginX"]["idPrefixGroups"]["Alerts"]["idPrefixGroupAnchor"] == "se"

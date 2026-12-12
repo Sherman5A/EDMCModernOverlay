@@ -8,6 +8,12 @@ from pathlib import Path
 from typing import Optional
 
 
+def _prepare_writable_directory(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path):
+        pass
+
+
 def resolve_logs_dir(base_path: Path, log_dir_name: str = "EDMCModernOverlay") -> Path:
     """
     Resolve the directory to store overlay logs.
@@ -49,7 +55,7 @@ def resolve_logs_dir(base_path: Path, log_dir_name: str = "EDMCModernOverlay") -
     for base in candidates:
         try:
             target = base / log_dir_name
-            target.mkdir(parents=True, exist_ok=True)
+            _prepare_writable_directory(target)
             return target
         except Exception:
             continue
@@ -87,7 +93,7 @@ def resolve_state_dir(state_dir_name: str = "EDMCModernOverlay") -> Path:
 
     for candidate in candidates:
         try:
-            candidate.mkdir(parents=True, exist_ok=True)
+            _prepare_writable_directory(candidate)
             return candidate
         except OSError:
             continue

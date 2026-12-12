@@ -13,6 +13,7 @@ from overlay_plugin.groupings_diff import diff_groupings, is_empty_diff
 from overlay_plugin.overlay_api import PluginGroupingError, _normalise_background_color, _normalise_border_width
 from overlay_plugin.groupings_loader import GroupingsLoader
 from overlay_plugin.profile_state import OverlayProfileStore
+from overlay_client.logging_utils import resolve_state_dir
 
 ABS_BASE_WIDTH = 1280.0
 ABS_BASE_HEIGHT = 960.0
@@ -51,11 +52,12 @@ class GroupStateService:
     ) -> None:
         self._root = root or Path(__file__).resolve().parents[2]
         self._shipped_path = shipped_path or (self._root / "overlay_groupings.json")
-        default_user_path: Path = self._root / "overlay_groupings.user.json"
+        state_dir = resolve_state_dir()
+        default_user_path = state_dir / "overlay_groupings.user.json"
         self._user_path = user_groupings_path or Path(
             os.environ.get("MODERN_OVERLAY_USER_GROUPINGS_PATH", default_user_path)
         )
-        self._cache_path = cache_path or (self._root / "overlay_group_cache.json")
+        self._cache_path = cache_path or (state_dir / "overlay_group_cache.json")
         self._loader = loader or GroupingsLoader(self._shipped_path, self._user_path)
         self._profile_store = OverlayProfileStore(user_path=self._user_path)
         self._groupings_data: Dict[str, object] = {}

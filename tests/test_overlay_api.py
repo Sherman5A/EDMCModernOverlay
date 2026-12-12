@@ -50,6 +50,34 @@ def test_define_plugin_group_creates_sections(grouping_store):
     assert group["idPrefixGroupAnchor"] == "se"
 
 
+def test_registered_plugin_store_writes_user_override_not_shipped_file(tmp_path):
+    shipped_path = tmp_path / "overlay_groupings.json"
+    shipped_payload = {
+        "Example": {
+            "matchingPrefixes": ["example-"],
+            "idPrefixGroups": {"Alerts": {"idPrefixes": ["example-alert-"]}},
+        }
+    }
+    shipped_path.write_text(json.dumps(shipped_payload), encoding="utf-8")
+    user_path = tmp_path / "state" / "overlay_groupings.user.json"
+    overlay_api.register_grouping_store(shipped_path, user_path=user_path)
+
+    try:
+        updated = overlay_api.define_plugin_group(
+            plugin_group="Example",
+            id_prefix_group="Alerts",
+            id_prefix_group_anchor="se",
+        )
+    finally:
+        overlay_api.unregister_grouping_store()
+
+    assert updated is True
+    assert _load(shipped_path) == shipped_payload
+    user_payload = _load(user_path)
+    assert user_payload["Example"]["idPrefixGroups"]["Alerts"]["idPrefixGroupAnchor"] == "se"
+    assert "matchingPrefixes" not in user_payload["Example"]
+
+
 def test_define_plugin_group_extends_matching_without_removal(grouping_store):
     overlay_api.define_plugin_group(
         plugin_group="Example",
