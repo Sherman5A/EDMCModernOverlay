@@ -589,7 +589,15 @@ class _PluginRuntime:
         self._prefs_worker = PrefsWorker(self._lifecycle, LOGGER)
         register_grouping_store(self.plugin_dir / "overlay_groupings.json")
         ensure_runtime_command_groups(logger=LOGGER)
-        self._groupings_user_path = self.plugin_dir / "overlay_groupings.user.json"
+        self._groupings_user_path = self._state_dir / "overlay_groupings.user.json"
+        legacy_groupings_path = self.plugin_dir / "overlay_groupings.user.json"
+        if not self._groupings_user_path.exists() and legacy_groupings_path.is_file():
+            try:
+                migration_path = self._groupings_user_path.with_suffix(".json.migrate.tmp")
+                migration_path.write_bytes(legacy_groupings_path.read_bytes())
+                migration_path.replace(self._groupings_user_path)
+            except OSError as exc:
+                LOGGER.warning("Unable to migrate user groupings from %s: %s", legacy_groupings_path, exc)
         self._plugin_group_state = PluginGroupStateManager(
             shipped_path=self.plugin_dir / "overlay_groupings.json",
             user_path=self._groupings_user_path,
@@ -2517,7 +2525,7 @@ class _PluginRuntime:
         _log("Overlay client restart triggered.")
 
     def reset_group_cache(self) -> bool:
-        cache_path = self.plugin_dir / "overlay_group_cache.json"
+        cache_path = self._state_dir / "overlay_group_cache.json"
         try:
             cache = GroupPlacementCache(cache_path, debounce_seconds=0.1, logger=LOGGER)
             cache.reset()
@@ -3421,6 +3429,7 @@ class _PluginRuntime:
         env = dict(os.environ)
         env["EDMC_OVERLAY_STATE_DIR"] = str(self._state_dir)
         env["EDMC_OVERLAY_PORT_FILE"] = str(self._port_file_path)
+        env["MODERN_OVERLAY_USER_GROUPINGS_PATH"] = str(self._groupings_user_path)
         session = (env.get("XDG_SESSION_TYPE") or "").lower()
         compositor = self._detect_wayland_compositor()
         force_xwayland = bool(self._preferences.force_xwayland)

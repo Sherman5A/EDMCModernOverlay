@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple
 
 import overlay_plugin.preferences_profile_helpers as profile_pref_helpers
+from overlay_client.logging_utils import resolve_state_dir
 
 from overlay_plugin.standalone_support import (
     STANDALONE_MODE_LABEL,
@@ -646,7 +647,8 @@ class Preferences:
 
     def __post_init__(self) -> None:
         self.plugin_dir = Path(self.plugin_dir)
-        self._path = self.plugin_dir / PREFERENCES_FILE
+        self._legacy_path = self.plugin_dir / PREFERENCES_FILE
+        self._path = resolve_state_dir() / PREFERENCES_FILE
         self._config_enabled = _config_available()
         if self._config_enabled:
             self._maybe_import_legacy_json()
@@ -669,8 +671,9 @@ class Preferences:
     # Persistence ---------------------------------------------------------
 
     def _read_shadow_data(self, *, silent: bool = False) -> Optional[Mapping[str, Any]]:
+        path = self._path if self._path.exists() else self._legacy_path
         try:
-            data = json.loads(self._path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return None
         except json.JSONDecodeError:

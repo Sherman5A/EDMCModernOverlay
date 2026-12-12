@@ -158,6 +158,8 @@ def test_port_file_is_written_to_user_state_directory(monkeypatch, tmp_path):
     monkeypatch.delenv("EDMC_OVERLAY_PORT_FILE", raising=False)
     plugin_dir = tmp_path / "readonly-plugin"
     plugin_dir.mkdir()
+    legacy_groupings = plugin_dir / "overlay_groupings.user.json"
+    legacy_groupings.write_text('{"legacy": true}', encoding="utf-8")
     runtime = _make_runtime(monkeypatch, plugin_dir)
     runtime._preferences.dev_mode = False
 
@@ -168,6 +170,11 @@ def test_port_file_is_written_to_user_state_directory(monkeypatch, tmp_path):
     assert json.loads(port_file.read_text(encoding="utf-8"))["port"] == runtime.broadcaster.port
     assert overlay_env["EDMC_OVERLAY_STATE_DIR"] == str(port_file.parent)
     assert overlay_env["EDMC_OVERLAY_PORT_FILE"] == str(port_file)
+    assert overlay_env["MODERN_OVERLAY_USER_GROUPINGS_PATH"] == str(
+        port_file.parent / "overlay_groupings.user.json"
+    )
+    assert runtime._groupings_user_path == port_file.parent / "overlay_groupings.user.json"
+    assert json.loads(runtime._groupings_user_path.read_text(encoding="utf-8"))["legacy"] is True
     assert runtime._controller_pid_path == port_file.parent / "overlay_controller.pid"
     assert not (plugin_dir / "port.json").exists()
 

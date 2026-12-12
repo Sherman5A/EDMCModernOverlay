@@ -32,10 +32,14 @@ def build_app_context(
     logger: Optional[Callable[..., None]] = None,
 ) -> AppContext:
     shipped_path = root / "overlay_groupings.json"
-    user_groupings_raw = os.environ.get("MODERN_OVERLAY_USER_GROUPINGS_PATH", root / "overlay_groupings.user.json")
+    state_dir = Path(os.environ.get("EDMC_OVERLAY_STATE_DIR", root)).expanduser()
+    user_groupings_raw = os.environ.get(
+        "MODERN_OVERLAY_USER_GROUPINGS_PATH",
+        state_dir / "overlay_groupings.user.json",
+    )
     user_groupings_path = Path(user_groupings_raw)
-    cache_path = root / "overlay_group_cache.json"
-    settings_path = root / "overlay_settings.json"
+    cache_path = state_dir / "overlay_group_cache.json"
+    settings_path = state_dir / "overlay_settings.json"
     port_path = Path(os.environ.get("EDMC_OVERLAY_PORT_FILE", root / "port.json")).expanduser()
 
     groupings_loader = GroupingsLoader(shipped_path, user_groupings_path)

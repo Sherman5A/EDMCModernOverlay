@@ -1452,7 +1452,6 @@ class OverlayConfigApp(tk.Tk):
 
         return _strip_timestamps(new_cache) != _strip_timestamps(old_cache)
 
-    @staticmethod
     def _emit_override_reload_signal(self) -> None:
         controller = getattr(self, "_edit_controller", None)
         if controller is not None:
