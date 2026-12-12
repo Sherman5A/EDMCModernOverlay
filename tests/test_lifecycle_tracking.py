@@ -218,6 +218,46 @@ def test_overlay_python_uses_installer_selected_interpreter_on_windows(monkeypat
     assert runtime._locate_overlay_python() == [str(selected_python)]
 
 
+def test_send_test_overlay_emits_asset_payloads(monkeypatch, tmp_path):
+    runtime = _make_runtime(monkeypatch, tmp_path)
+    runtime._running = True
+    asset_path = runtime.plugin_dir / "assets" / "ed-logo-test.log"
+    asset_path.parent.mkdir(parents=True)
+    asset_path.write_text(
+        "\n".join(
+            (
+                '{"type":"message","id":"logo-label","text":"EDMC Modern Overlay","x":20,"y":30}',
+                '{"type":"shape","shape":"vect","id":"logo-mark","vector":[{"x":1,"y":2},{"x":3,"y":4}]}',
+            )
+        ),
+        encoding="utf-8",
+    )
+    sent = []
+
+    class _FakeOverlay:
+        def send_message(self, *args, **kwargs):
+            sent.append(("message", args, kwargs))
+
+        def send_raw(self, payload):
+            sent.append(("raw", payload))
+
+    overlay = _FakeOverlay()
+    monkeypatch.setattr(runtime, "_legacy_overlay", lambda: overlay)
+
+    runtime.send_test_overlay()
+
+    assert len(sent) == 3
+    assert sent[0][0] == "message"
+    assert sent[1] == ("raw", {
+        "id": "logo-mark",
+        "shape": "vect",
+        "color": "white",
+        "ttl": load.TEST_OVERLAY_TTL_SECONDS,
+        "vector": [{"x": 1, "y": 2}, {"x": 3, "y": 4}],
+    })
+    assert sent[2][0] == "message"
+
+
 def test_repeated_start_stop_is_idempotent(monkeypatch, tmp_path):
     runtime = _make_runtime(monkeypatch, tmp_path)
 

@@ -72,6 +72,28 @@ def test_launch_controller_handler_swallow_exceptions() -> None:
     panel._on_launch_controller()
 
 
+def test_test_overlay_handler_delegates_to_runtime_callback() -> None:
+    panel = object.__new__(prefs.PreferencesPanel)
+    calls: list[str] = []
+    panel._send_test_overlay = lambda: calls.append("sent")
+    panel._status_var = _StatusVar()
+
+    panel._on_test_overlay()
+
+    assert calls == ["sent"]
+    assert "Test Overlay feature" in panel._status_var.value
+
+
+def test_test_overlay_handler_surfaces_runtime_failure() -> None:
+    panel = object.__new__(prefs.PreferencesPanel)
+    panel._send_test_overlay = lambda: (_ for _ in ()).throw(RuntimeError("Overlay is not running"))
+    panel._status_var = _StatusVar()
+
+    panel._on_test_overlay()
+
+    assert panel._status_var.value == "Test overlay failed: Overlay is not running"
+
+
 def test_plugin_prefs_wires_launch_controller_callback(monkeypatch) -> None:
     captured: dict[str, object] = {}
 
@@ -84,9 +106,13 @@ def test_plugin_prefs_wires_launch_controller_callback(monkeypatch) -> None:
 
         def __init__(self) -> None:
             self.launch_sources: list[str] = []
+            self.test_overlay_calls = 0
 
         def launch_overlay_controller(self, *, source: load.LaunchSource = "chat") -> None:
             self.launch_sources.append(source)
+
+        def send_test_overlay(self) -> None:
+            self.test_overlay_calls += 1
 
         def get_version_status(self):
             return None
@@ -116,6 +142,9 @@ def test_plugin_prefs_wires_launch_controller_callback(monkeypatch) -> None:
     launch_callback = captured["kwargs"]["launch_controller_callback"]
     launch_callback()
     assert plugin.launch_sources == ["settings"]
+    test_overlay_callback = captured["kwargs"]["send_test_overlay_callback"]
+    test_overlay_callback()
+    assert plugin.test_overlay_calls == 1
 
 
 def test_profile_status_refresh_only_syncs_on_change() -> None:

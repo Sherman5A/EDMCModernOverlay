@@ -44,6 +44,8 @@ def test_plugin_prefs_launch_callback_and_prefs_changed_round_trip(
 
     launch_sources: list[str] = []
     runtime.launch_overlay_controller = lambda *, source="chat": launch_sources.append(str(source))
+    test_overlay_calls: list[str] = []
+    runtime.send_test_overlay = lambda: test_overlay_calls.append("sent")
     updated: list[str] = []
     runtime.on_preferences_updated = lambda: updated.append("updated")
 
@@ -54,6 +56,11 @@ def test_plugin_prefs_launch_callback_and_prefs_changed_round_trip(
     assert callable(callback)
     callback()
     assert launch_sources == ["settings"]
+
+    test_overlay_callback = _FakePanel.last_kwargs["send_test_overlay_callback"]
+    assert callable(test_overlay_callback)
+    test_overlay_callback()
+    assert test_overlay_calls == ["sent"]
 
     load.prefs_changed(cmdr="TestCmdr", is_beta=False)
     assert _FakePanel.last_instance is not None

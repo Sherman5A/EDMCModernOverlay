@@ -3660,6 +3660,7 @@ def plugin_prefs(parent, cmdr: str, is_beta: bool):  # pragma: no cover - option
     )
     try:
         plugin_runtime = _plugin
+        test_overlay_callback = plugin_runtime.send_test_overlay if plugin_runtime else None
         status_callback = plugin_runtime.set_show_status_preference if plugin_runtime else None
         status_gutter_callback = plugin_runtime.set_status_gutter_preference if plugin_runtime else None
         debug_corner_callback = plugin_runtime.set_debug_overlay_corner_preference if plugin_runtime else None
@@ -3755,6 +3756,7 @@ def plugin_prefs(parent, cmdr: str, is_beta: bool):  # pragma: no cover - option
             set_payload_exclusion_callback=payload_exclusion_callback,
             set_payload_spam_detection_callback=payload_spam_detection_callback,
             payload_logging_initial=plugin_runtime._payload_logging_enabled if plugin_runtime else None,
+            send_test_overlay_callback=test_overlay_callback,
         )
     except Exception as exc:
         LOGGER.exception("Failed to build preferences panel: %s", exc)
