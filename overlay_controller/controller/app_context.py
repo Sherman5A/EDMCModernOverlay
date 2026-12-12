@@ -36,7 +36,7 @@ def build_app_context(
     user_groupings_path = Path(user_groupings_raw)
     cache_path = root / "overlay_group_cache.json"
     settings_path = root / "overlay_settings.json"
-    port_path = root / "port.json"
+    port_path = Path(os.environ.get("EDMC_OVERLAY_PORT_FILE", root / "port.json")).expanduser()
 
     groupings_loader = GroupingsLoader(shipped_path, user_groupings_path)
     group_state = GroupStateService(
@@ -62,7 +62,7 @@ def build_app_context(
         logger=logger,
     )
 
-    plugin_bridge = PluginBridge(root=root, logger=logger)
+    plugin_bridge = PluginBridge(root=root, port_path=port_path, logger=logger)
     force_render_override = plugin_bridge.force_render_override
 
     return AppContext(

@@ -22,3 +22,13 @@ def test_build_app_context_paths_and_bridge(tmp_path, monkeypatch):
     inactive = ctx.mode_profile.resolve("inactive")
     assert active.write_debounce_ms == 75
     assert inactive.status_poll_ms == 2500
+
+
+def test_build_app_context_uses_port_file_from_environment(tmp_path, monkeypatch):
+    port_path = tmp_path / "state" / "port.json"
+    monkeypatch.setenv("EDMC_OVERLAY_PORT_FILE", str(port_path))
+
+    ctx = build_app_context(root=tmp_path)
+
+    assert ctx.port_path == port_path
+    assert ctx.plugin_bridge.read_port() is None

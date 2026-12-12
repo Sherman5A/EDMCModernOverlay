@@ -3204,7 +3204,8 @@ def launch() -> None:
             _ENV_LOG_LEVEL_VALUE,
             _ENV_LOG_LEVEL_NAME or "unknown",
         )
-    pid_path = root_path / "overlay_controller.pid"
+    state_dir = os.environ.get("EDMC_OVERLAY_STATE_DIR")
+    pid_path = (Path(state_dir).expanduser() if state_dir else root_path) / "overlay_controller.pid"
     try:
         pid_path.write_text(str(os.getpid()), encoding="utf-8")
     except Exception:

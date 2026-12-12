@@ -101,6 +101,7 @@ if __package__:
     from .EDMCOverlay.edmcoverlay import normalise_legacy_payload
     from .group_cache import GroupPlacementCache
     from .overlay_client import env_overrides as env_overrides_helper
+    from .overlay_client.logging_utils import resolve_state_dir
 else:  # pragma: no cover - EDMC loads as top-level module
     from version import __version__ as MODERN_OVERLAY_VERSION, DEV_MODE_ENV_VAR, is_dev_build
     from overlay_plugin.lifecycle import LifecycleTracker
@@ -176,6 +177,7 @@ else:  # pragma: no cover - EDMC loads as top-level module
     from EDMCOverlay.edmcoverlay import normalise_legacy_payload
     from group_cache import GroupPlacementCache
     import overlay_client.env_overrides as env_overrides_helper
+    from overlay_client.logging_utils import resolve_state_dir
 
 PLUGIN_NAME = "EDMCModernOverlay"
 PLUGIN_VERSION = MODERN_OVERLAY_VERSION
@@ -556,6 +558,13 @@ class _PluginRuntime:
         self._trace_payload_prefixes: Tuple[str, ...] = ()
         self._capture_client_stderrout: bool = False
         self._dev_settings: Dict[str, Any] = deepcopy(DEFAULT_DEV_SETTINGS)
+        self._state_dir = resolve_state_dir()
+        port_file_override = os.environ.get("EDMC_OVERLAY_PORT_FILE")
+        self._port_file_path = (
+            Path(port_file_override).expanduser().resolve()
+            if port_file_override
+            else self._state_dir / "port.json"
+        )
         self._flatpak_context = self._detect_flatpak_context()
         self._flatpak_spawn_warning_emitted = False
         self._flatpak_host_warning_emitted = False
@@ -621,7 +630,7 @@ class _PluginRuntime:
         self._controller_launch_thread: Optional[threading.Thread] = None
         self._controller_process: Optional[subprocess.Popen] = None
         self._controller_status_id = f"{PLUGIN_NAME}-controller-status"
-        self._controller_pid_path = self.plugin_dir / "overlay_controller.pid"
+        self._controller_pid_path = self._state_dir / "overlay_controller.pid"
         self._last_override_reload_nonce: Optional[str] = None
         self._lifecycle.track_handle(self.broadcaster)
 
@@ -897,7 +906,7 @@ class _PluginRuntime:
         return {"value": numeric, "name": str(level_name)}
 
     def _write_port_file(self) -> None:
-        target = self.plugin_dir / "port.json"
+        target = self._port_file_path
         data = {
             "port": self.broadcaster.port,
             "version": PLUGIN_VERSION,
@@ -907,12 +916,13 @@ class _PluginRuntime:
             data["flatpak"] = True
             if self._flatpak_context.get("app_id"):
                 data["flatpak_app"] = self._flatpak_context["app_id"]
+        target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(data, indent=2), encoding="utf-8")
         _log(f"Wrote port.json with port {self.broadcaster.port} (plugin version {PLUGIN_VERSION})")
 
     def _delete_port_file(self) -> None:
         try:
-            (self.plugin_dir / "port.json").unlink()
+            self._port_file_path.unlink()
         except FileNotFoundError:
             pass
 
@@ -3409,6 +3419,8 @@ class _PluginRuntime:
 
     def _build_overlay_environment(self) -> Dict[str, str]:
         env = dict(os.environ)
+        env["EDMC_OVERLAY_STATE_DIR"] = str(self._state_dir)
+        env["EDMC_OVERLAY_PORT_FILE"] = str(self._port_file_path)
         session = (env.get("XDG_SESSION_TYPE") or "").lower()
         compositor = self._detect_wayland_compositor()
         force_xwayland = bool(self._preferences.force_xwayland)

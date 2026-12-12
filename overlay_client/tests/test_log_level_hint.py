@@ -12,6 +12,13 @@ from types import SimpleNamespace
 from overlay_client import launcher
 
 
+def test_resolve_port_file_uses_state_dir_when_no_explicit_path(tmp_path, monkeypatch):
+    monkeypatch.delenv("EDMC_OVERLAY_PORT_FILE", raising=False)
+    monkeypatch.setenv("EDMC_OVERLAY_STATE_DIR", str(tmp_path / "state"))
+
+    assert launcher.resolve_port_file(None) == tmp_path / "state" / "port.json"
+
+
 def test_resolve_log_level_prefers_port(tmp_path, monkeypatch):
     port_path = tmp_path / "port.json"
     port_path.write_text(json.dumps({"log_level": {"value": 10, "name": "DEBUG"}}), encoding="utf-8")

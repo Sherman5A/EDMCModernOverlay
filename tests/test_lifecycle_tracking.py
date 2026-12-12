@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import load
 
 
@@ -147,6 +149,27 @@ def test_start_stop_drains_tracked_resources(monkeypatch, tmp_path):
     assert not runtime._tracked_handles
     assert not runtime._config_timers
     assert not runtime._version_notice_timers
+
+
+def test_port_file_is_written_to_user_state_directory(monkeypatch, tmp_path):
+    state_home = tmp_path / "xdg-state"
+    monkeypatch.setenv("XDG_STATE_HOME", str(state_home))
+    monkeypatch.delenv("EDMC_OVERLAY_STATE_DIR", raising=False)
+    monkeypatch.delenv("EDMC_OVERLAY_PORT_FILE", raising=False)
+    plugin_dir = tmp_path / "readonly-plugin"
+    plugin_dir.mkdir()
+    runtime = _make_runtime(monkeypatch, plugin_dir)
+    runtime._preferences.dev_mode = False
+
+    runtime._write_port_file()
+    overlay_env = runtime._build_overlay_environment()
+
+    port_file = state_home / "EDMarketConnector" / "EDMCModernOverlay" / "port.json"
+    assert json.loads(port_file.read_text(encoding="utf-8"))["port"] == runtime.broadcaster.port
+    assert overlay_env["EDMC_OVERLAY_STATE_DIR"] == str(port_file.parent)
+    assert overlay_env["EDMC_OVERLAY_PORT_FILE"] == str(port_file)
+    assert runtime._controller_pid_path == port_file.parent / "overlay_controller.pid"
+    assert not (plugin_dir / "port.json").exists()
 
 
 def test_repeated_start_stop_is_idempotent(monkeypatch, tmp_path):
