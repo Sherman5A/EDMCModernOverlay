@@ -156,7 +156,7 @@ When running under X11/Wayland the overlay lets the compositor manage its window
 
 Modern Overlay now ships with compositor-aware helpers and multiple fallbacks. The plugin publishes the detected session type/compositor in every `OverlayConfig` message, and all decisions are logged when EDMC logging is set to DEBUG. To get the most out of the Wayland path:
 
-- **wlroots compositors (Sway, Wayfire, Hyprland):** The installer pulls in `pywayland>=0.4.15` inside `overlay_client/.venv` on Wayland; ensure `swaymsg`/`hyprctl` are available on `PATH`. The client requests a layer-shell surface so the HUD stays above fullscreen apps and uses compositor-side input suppression. If you skipped the installer or need to reinstall manually:
+- **wlroots compositors (Sway, Wayfire, Hyprland, labwc):** Set `force_xwayland` to **false** in the per-user `overlay_settings.json` so the client uses native Wayland and can request a layer-shell surface; XWayland mode cannot reliably stack above native Wayland fullscreen windows. See [troubleshooting](troubleshooting.md#where-to-find-logs) for the state directory location. The installer pulls in `pywayland>=0.4.15` inside `overlay_client/.venv` on Wayland; ensure `swaymsg`/`hyprctl` are available on `PATH` for compositors that provide those CLIs. If you skipped the installer or need to reinstall manually:
   ```bash
   cd /path/to/EDMCModernOverlay
   source overlay_client/.venv/bin/activate
@@ -168,7 +168,7 @@ Modern Overlay now ships with compositor-aware helpers and multiple fallbacks. T
   fi
   source ~/.bashrc
   ```
-- **KDE Plasma (KWin):** Set `force_xwayland` to **false** in `overlay_settings.json`. KWin—Plasma handles Wayland windows natively, and forcing XWayland can break input/stacking.
+- **KDE Plasma (KWin):** Set `force_xwayland` to **false** in the per-user `overlay_settings.json`. KWin—Plasma handles Wayland windows natively, and forcing XWayland can break input/stacking.
 
 - **XWayland mode:** On Wayland sessions the overlay forces itself to launch under XWayland for compatibility. Keep this path in mind on GNOME Shell (Wayland), where native layer-shell hooks are not yet available; the overlay behaves like it does on X11 and stays pinned above Elite.
   ```bash

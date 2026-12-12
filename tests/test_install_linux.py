@@ -284,6 +284,24 @@ echo "PROVENANCE=${{COMPOSITOR_PROVENANCE:-}}"
     assert "KDE" in lines.get("PROVENANCE", "")
 
 
+def test_matrix_helper_matches_labwc() -> None:
+    env = os.environ.copy()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        installer_path = _write_trimmed_installer(tmpdir)
+        script = f"""
+export MODERN_OVERLAY_INSTALLER_IMPORT=1
+source "{installer_path}"
+output="$(matrix_helper compositor-match wayland labwc)"
+eval "$output"
+echo "ID=${{COMPOSITOR_ID:-}}"
+echo "MATCH=${{COMPOSITOR_MATCH_JSON:-}}"
+"""
+        output = _run_bash(script, env)
+    lines = dict(line.split("=", 1) for line in output.strip().splitlines() if "=" in line)
+    assert lines.get("ID") == "wlroots"
+    assert lines.get("MATCH") == '{"session_types":["wayland"],"desktops":["sway","wayfire","hyprland","wlroots","labwc"],"requires_force_xwayland":false}'
+
+
 def test_compositor_override_none_skips_selection() -> None:
     env = os.environ.copy()
     with tempfile.TemporaryDirectory() as tmpdir:

@@ -190,6 +190,14 @@ def test_port_file_is_written_to_user_state_directory(monkeypatch, tmp_path):
     assert not (plugin_dir / "port.json").exists()
 
 
+def test_labwc_session_is_detected_as_labwc(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "labwc:wlroots")
+    runtime = _make_runtime(monkeypatch, tmp_path)
+
+    assert runtime._detect_wayland_compositor() == "labwc"
+
+
 def test_repeated_start_stop_is_idempotent(monkeypatch, tmp_path):
     runtime = _make_runtime(monkeypatch, tmp_path)
 

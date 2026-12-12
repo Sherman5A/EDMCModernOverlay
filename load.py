@@ -3400,6 +3400,10 @@ class _PluginRuntime:
             return "gnome-shell"
         if "COSMIC" in current_desktop:
             return "cosmic"
+        if "LABWC" in current_desktop:
+            return "labwc"
+        if "WLROOTS" in current_desktop:
+            return "wlroots"
         if env.get("WAYLAND_DISPLAY", "").startswith("wayland-"):
             return "unknown"
         return "unknown"
