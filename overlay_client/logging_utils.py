@@ -14,8 +14,8 @@ def resolve_logs_dir(base_path: Path, log_dir_name: str = "EDMCModernOverlay") -
 
     Strategy:
     - Use EDMC_OVERLAY_LOG_DIR if set.
-    - Prefer an EDMC-style `EDMarketConnector/logs/<log_dir_name>` ancestor when available.
-    - Fall back to XDG state/cache locations, then `cwd/logs/<log_dir_name>`.
+    - Prefer XDG state/cache locations.
+    - Fall back to an EDMC-style `EDMarketConnector/logs/<log_dir_name>` ancestor.
     - Final fallback: tempdir/<log_dir_name>.
     The plugin/install directory is intentionally avoided so we don't write logs into the plug-in tree.
     """
@@ -30,15 +30,21 @@ def resolve_logs_dir(base_path: Path, log_dir_name: str = "EDMCModernOverlay") -
         except Exception:
             pass
 
+    home = Path.home()
+    state_default = home / ".local" / "state"
+    cache_default = home / ".cache"
+    state_home = Path(os.environ.get("XDG_STATE_HOME", state_default)).expanduser()
+    cache_home = Path(os.environ.get("XDG_CACHE_HOME", cache_default)).expanduser()
+    if not state_home.is_absolute():
+        state_home = state_default
+    if not cache_home.is_absolute():
+        cache_home = cache_default
+    candidates.append(state_home / "EDMarketConnector" / "logs")
+    candidates.append(cache_home / "EDMarketConnector" / "logs")
+
     edmc_root = next((p for p in parents if p.name == "EDMarketConnector"), None)
     if edmc_root is not None:
         candidates.append(edmc_root / "logs")
-
-    state_home = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state"))
-    cache_home = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-    candidates.append(state_home / "EDMarketConnector" / "logs")
-    candidates.append(cache_home / "EDMarketConnector" / "logs")
-    candidates.append(Path.cwd() / "logs")
 
     for base in candidates:
         try:

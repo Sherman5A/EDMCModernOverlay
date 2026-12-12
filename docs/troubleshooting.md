@@ -26,8 +26,8 @@ Use these steps to gather diagnostics when the overlay misbehaves. EDMC’s own 
   - Windows: `%LOCALAPPDATA%\\EDMarketConnector\\EDMarketConnector.log`   
   - Linux: `~/.local/share/EDMarketConnector/EDMarketConnector.log`
   - Flatpak: `~/.var/app/io.edcd.EDMarketConnector/data/EDMarketConnector/EDMarketConnector.log`
-- Overlay logs (client): `logs/EDMCModernOverlay/overlay_client.log` under the Modern Overlay plugin directory (or `logs/EDMCModernOverlay/overlay-payloads.log` when payload mirroring is on).
-- Overlay Controller log: `logs/EDMCModernOverlay/overlay_controller.log` (same directory as the client log). The controller writes a startup banner every time `!ovr` launches it and captures any uncaught exceptions or stack traces before it exits. Set EDMC to DEBUG (or use dev mode) so geometry/routing DEBUG logs are flushed to the file even before Tk initialises.
+- Overlay logs (client): `$XDG_STATE_HOME/EDMarketConnector/logs/EDMCModernOverlay/overlay_client.log` (defaults to `~/.local/state/EDMarketConnector/logs/EDMCModernOverlay/overlay_client.log`; `XDG_CACHE_HOME` is used if the state directory is unavailable). Set `EDMC_OVERLAY_LOG_DIR` to override the location. The plugin directory is not used as a log destination. Payload mirroring writes `overlay-payloads.log` beside the client log.
+- Overlay Controller log: `overlay_controller.log` in the same log directory. The controller writes a startup banner every time `!ovr` launches it and captures any uncaught exceptions or stack traces before it exits. Set EDMC to DEBUG (or use dev mode) so geometry/routing DEBUG logs are flushed to the file even before Tk initialises.
 - Debug flags live in `debug.json` in the plugin directory; Modern Overlay now auto-creates this file whenever EDMC logging is DEBUG (or dev mode is active) so users don’t need to craft it manually before capturing payloads. Developer-only overlay helpers (tracing, outlines, vertex markers) live in `dev_settings.json`, which is created/read only when dev mode is enabled so normal troubleshooting stays focused on capture/logging knobs.
 
 ## Windows: Python auto-install (installer)
