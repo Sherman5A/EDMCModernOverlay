@@ -185,9 +185,6 @@ jobs:
           exclude_patterns = manifest.get("patterns", [])
           exclude_substrings = set(manifest.get("substrings", []))
 
-          # Ensure prebuilt venv is excluded for build-mode installer
-          exclude_substrings.update({"overlay_client/.venv", "overlay_client\\.venv"})
-
           payload_root = root / "dist" / "inno_payload" / "EDMCModernOverlay"
           if payload_root.exists():
               shutil.rmtree(payload_root)
@@ -286,7 +283,7 @@ jobs:
           $payloadRoot = Join-Path $workspace "dist\\inno_payload"
           New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
           $finalExeBase = "EDMCModernOverlay-windows-${env:VERSION}"
-          iscc scripts\\installer.iss /DAppVersion="${env:VERSION}" /DOutputDir="$outputDir" /DOutputBaseFilename="$finalExeBase" /DPayloadRoot="$payloadRoot" /DInstallVenvMode="build"
+          iscc scripts\\installer.iss /DAppVersion="${env:VERSION}" /DOutputDir="$outputDir" /DOutputBaseFilename="$finalExeBase" /DPayloadRoot="$payloadRoot"
 
       - name: Upload installer artifacts
         uses: actions/upload-artifact@v6

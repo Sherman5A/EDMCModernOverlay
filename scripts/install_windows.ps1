@@ -10,7 +10,7 @@ The script mirrors the workflow used by install_linux.sh:
 3. Disable legacy EDMCOverlay plugins.
 4. Disable any existing EDMC-ModernOverlay installation by renaming it to EDMC-ModernOverlay.disabled (or .N.disabled).
 5. Copy the EDMCModernOverlay payload alongside this script into the plugins directory.
-6. Create overlay_client\.venv (or reuse an existing one) and install requirements.
+6. Install the overlay requirements into the selected system Python user site.
 7. Optionally download the Eurocaps font for the authentic Elite Dangerous HUD look.
 
 .PARAMETER PluginDir
@@ -805,16 +805,42 @@ function Invoke-Python {
     & $Python.Command @args
 }
 
-function Create-VenvAndInstall {
+function Get-PythonExecutable {
+    $output = Invoke-Python -Python $PythonSpec -Arguments @('-c', 'import sys; print(sys.executable)')
+    $pythonPath = ($output | Select-Object -Last 1).ToString().Trim()
+    if ([string]::IsNullOrWhiteSpace($pythonPath) -or -not (Test-Path -LiteralPath $pythonPath)) {
+        Fail-Install 'Unable to resolve the selected system Python executable.'
+    }
+    return $pythonPath
+}
+
+function Get-OverlayStateDirectory {
+    if ($env:EDMC_OVERLAY_STATE_DIR -and [IO.Path]::IsPathRooted($env:EDMC_OVERLAY_STATE_DIR)) {
+        return $env:EDMC_OVERLAY_STATE_DIR
+    }
+    return (Join-Path $env:LOCALAPPDATA 'EDMarketConnector\EDMCModernOverlay')
+}
+
+function Write-OverlayPythonPath {
+    param([Parameter(Mandatory = $true)][string]$PythonPath)
+
+    $stateDir = Get-OverlayStateDirectory
+    Ensure-Directory -Path $stateDir
+    $pathFile = Join-Path $stateDir 'overlay_python.txt'
+    $utf8WithoutBom = New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false
+    [System.IO.File]::WriteAllText($pathFile, $PythonPath, $utf8WithoutBom)
+}
+
+function Install-Dependencies {
     param(
         [string]$TargetDir
     )
 
-    $venvPath = Join-Path $TargetDir 'overlay_client\.venv'
     $requirements = Join-Path $TargetDir 'overlay_client\requirements\base.txt'
+    $pythonPath = Get-PythonExecutable
 
     if ($DryRun) {
-        Write-Info "[dry-run] Would ensure Python virtual environment at '$venvPath' and install requirements from '$requirements'."
+        Write-Info "[dry-run] Would install requirements from '$requirements' into the selected system Python user site."
         return
     }
 
@@ -822,42 +848,22 @@ function Create-VenvAndInstall {
         Fail-Install "Missing overlay_client directory in '$TargetDir'."
     }
 
-    $rebuildRequested = $false
-    if (Test-Path -LiteralPath $venvPath) {
-        Write-Info "Existing Python virtual environment detected at '$venvPath'."
-        if (Prompt-YesNo -Message 'Rebuild the overlay_client virtual environment?' -Default:$false) {
-            $rebuildRequested = $true
-        }
-    }
-
-    if ($rebuildRequested) {
-        Write-Info 'Removing existing virtual environment before rebuilding...'
-        Remove-Item -LiteralPath $venvPath -Recurse -Force
-    }
-
-    if (-not (Test-Path -LiteralPath $venvPath)) {
-        Write-Info "Creating Python virtual environment at '$venvPath'."
-        Invoke-Python -Python $PythonSpec -Arguments @('-m', 'venv', $venvPath)
-    }
-
-    $venvPython = Join-Path $venvPath 'Scripts\python.exe'
-    if (-not (Test-Path -LiteralPath $venvPython)) {
-        Fail-Install "Virtual environment at '$venvPath' is missing python.exe."
-    }
-
     $skipPipInstalls = ($env:MODERN_OVERLAY_INSTALLER_SKIP_PIP -eq '1')
     if (-not $skipPipInstalls) {
-        Write-Info 'Installing overlay client requirements (this may take a moment)...'
-        & $venvPython -m pip install --upgrade pip
-        & $venvPython -m pip install -r $requirements
+        Write-Info 'Installing overlay client requirements into the selected Python user site (this may take a moment)...'
+        Invoke-Python -Python ([pscustomobject]@{ Command = $pythonPath; PrefixArgs = @() }) -Arguments @('-m', 'pip', 'install', '--user', '-r', $requirements)
+        if ($LASTEXITCODE -ne 0) {
+            Fail-Install "Installing requirements with '$pythonPath' failed (exit code $LASTEXITCODE)."
+        }
     } else {
         Write-Info 'MODERN_OVERLAY_INSTALLER_SKIP_PIP=1 set; skipping pip installation.'
     }
+    Write-OverlayPythonPath -PythonPath $pythonPath
 }
 
 function Ensure-ExistingInstall {
     param([string]$InstallDir)
-    Create-VenvAndInstall -TargetDir $InstallDir
+    Install-Dependencies -TargetDir $InstallDir
 }
 
 function Copy-InitialInstall {
@@ -874,7 +880,7 @@ function Copy-InitialInstall {
     }
     Copy-Item -Path $SourceDir -Destination $PluginRoot -Recurse -Force
     Verify-Checksums -BaseDir $PluginRoot -Label 'installed plugin files'
-    Create-VenvAndInstall -TargetDir $dest
+    Install-Dependencies -TargetDir $dest
 }
 
 function Update-ExistingInstall {
@@ -884,7 +890,7 @@ function Update-ExistingInstall {
     )
 
     if ($DryRun) {
-        Write-Info "[dry-run] Would replace '$DestDir' with the payload from '$SourceDir' while preserving overlay_client\.venv and Eurocaps.ttf."
+        Write-Info "[dry-run] Would replace '$DestDir' with the payload from '$SourceDir' while preserving user data and Eurocaps.ttf."
         return
     }
 
@@ -896,25 +902,19 @@ function Update-ExistingInstall {
     $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ("edmc-overlay-backup-" + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
 
-    $venvPath = Join-Path $DestDir 'overlay_client\.venv'
     $fontPath = Join-Path $DestDir 'overlay_client\fonts\Eurocaps.ttf'
     $userGroupingsPath = Join-Path $DestDir 'overlay_groupings.user.json'
-    $venvBackup = $null
+    $stateUserGroupingsPath = Join-Path (Get-OverlayStateDirectory) 'overlay_groupings.user.json'
     $fontBackup = $null
-    $userGroupingsBackup = $null
 
     try {
-        if (Test-Path -LiteralPath $venvPath) {
-            $venvBackup = Join-Path $tempRoot '.venv'
-            Move-Item -LiteralPath $venvPath -Destination $venvBackup
-        }
         if (Test-Path -LiteralPath $fontPath) {
             $fontBackup = Join-Path $tempRoot $FontName
             Copy-Item -LiteralPath $fontPath -Destination $fontBackup -Force
         }
-        if (Test-Path -LiteralPath $userGroupingsPath) {
-            $userGroupingsBackup = Join-Path $tempRoot 'overlay_groupings.user.json'
-            Copy-Item -LiteralPath $userGroupingsPath -Destination $userGroupingsBackup -Force
+        if ((Test-Path -LiteralPath $userGroupingsPath) -and -not (Test-Path -LiteralPath $stateUserGroupingsPath)) {
+            Ensure-Directory -Path (Split-Path -Parent $stateUserGroupingsPath)
+            Copy-Item -LiteralPath $userGroupingsPath -Destination $stateUserGroupingsPath -Force
         }
 
         if (Test-Path -LiteralPath $DestDir) {
@@ -925,17 +925,9 @@ function Update-ExistingInstall {
 
         Verify-Checksums -BaseDir $parent -Label 'updated plugin files'
 
-        if ($venvBackup) {
-            $restoredVenv = Join-Path $DestDir 'overlay_client\.venv'
-            Move-Item -LiteralPath $venvBackup -Destination $restoredVenv
-        }
         if ($fontBackup) {
             $restoredFont = Join-Path $DestDir 'overlay_client\fonts\Eurocaps.ttf'
             Copy-Item -LiteralPath $fontBackup -Destination $restoredFont -Force
-        }
-        if ($userGroupingsBackup) {
-            $restoredUser = Join-Path $DestDir 'overlay_groupings.user.json'
-            Copy-Item -LiteralPath $userGroupingsBackup -Destination $restoredUser -Force
         }
     } finally {
         Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
@@ -1091,7 +1083,7 @@ function Main {
         Copy-InitialInstall -SourceDir $PayloadDir -PluginRoot $pluginsRoot
     } else {
         Write-Warn "Existing installation detected at '$installDir'."
-        Write-Warn "Plugin files will be replaced; you'll be prompted whether to rebuild overlay_client\.venv afterwards."
+        Write-Warn 'Plugin files will be replaced; runtime dependencies are managed by the selected system Python.'
         if (-not (Prompt-YesNo -Message 'Proceed with updating the installation?' -Default:$true)) {
             Fail-Install 'Installation aborted by user.'
         }

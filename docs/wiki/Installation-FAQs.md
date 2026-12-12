@@ -33,11 +33,11 @@ Releases ship a `checksums.txt` manifest. Both installers (`install_linux.sh` an
 
 ## Linux Dependency Packages:
 `install_linux.sh` reads `install_matrix.json` and installs the distro-specific prerequisites for the overlay client. The manifest currently checks for and pulls in if necessary:
-  - Debian / Ubuntu: `python3`, `python3-venv`, `python3-pip`, `rsync`, `curl`, `wmctrl`, plus Qt helpers `libxcb-cursor0`, `libxkbcommon-x11-0` and Wayland helpers `x11-utils`
-  - Fedora / RHEL / CentOS Stream: `python3`, `python3-pip`, `python3-virtualenv`, `rsync`, `curl`, `wmctrl`, `libxkbcommon`, `libxkbcommon-x11`, `xcb-util-cursor`, and Wayland helpers `xwininfo`, `xprop`
-  - openSUSE / SLE: `python3`, `python3-pip`, `python3-virtualenv`, `rsync`, `curl`, `wmctrl`, plus Qt helpers `libxcb-cursor0`, `libxkbcommon-x11-0`, and Wayland helpers `xprop`, `xwininfo`
-  - Arch / Manjaro / SteamOS: `python`, `python-pip`, `rsync`, `curl`, `wmctrl`, plus Qt helpers `libxcb`, `xcb-util-cursor`, `libxkbcommon`, and Wayland helpers `xorg-xprop`, `xorg-xwininfo`
-  - Wayland-only Python dependency `pydbus` is installed inside `overlay_client/.venv` from `overlay_client/requirements/wayland.txt` when a Wayland session is detected; no system package is required.
+  - Debian / Ubuntu: `python3`, `python3-pyqt6`, `rsync`, `curl`, `wmctrl`, plus Qt helpers `libxcb-cursor0`, `libxkbcommon-x11-0` and Wayland helpers `x11-utils`, `python3-pydbus`
+  - Fedora / RHEL / CentOS Stream: `python3`, `python3-pyqt6`, `rsync`, `curl`, `wmctrl`, `libxkbcommon`, `libxkbcommon-x11`, `xcb-util-cursor`, and Wayland helpers `xwininfo`, `xprop`, `python3-pydbus`
+  - openSUSE / SLE: `python3`, `python3-pyqt6`, `rsync`, `curl`, `wmctrl`, plus Qt helpers `libxcb-cursor0`, `libxkbcommon-x11-0`, and Wayland helpers `xprop`, `xwininfo`, `python3-pydbus`
+  - Arch / Manjaro / SteamOS: `python`, `python-pyqt6`, `rsync`, `curl`, `wmctrl`, plus Qt helpers `libxcb`, `xcb-util-cursor`, `libxkbcommon`, and Wayland helpers `xorg-xprop`, `xorg-xwininfo`, `python-pydbus`
+  - Python Qt bindings are provided by the system package manager; no plugin-local virtual environment or runtime pip install is used. `pydbus` is optional outside Wayland/KWin. `pywayland` is not currently imported by the runtime.
   
 ## Compositor-aware overrides (Linux): 
 `install_linux.sh` detects your compositor (via `install_matrix.json`) and can offer compositor-specific env overrides (e.g., Qt scaling tweaks on KDE/Wayland). Use `--compositor auto|<id>|none` to control this and `--yes` to auto-apply. Accepted overrides are stored in `overlay_client/env_overrides.json` with provenance; user-set env vars always win at runtime. Force Xwayland is only set when the manifest entry requests it.
@@ -63,7 +63,7 @@ Running the plugin via Flatpak EDMC requires a user permission to be added to en
   ```bash
   flatpak override --user io.edcd.EDMarketConnector --talk-name=org.freedesktop.Flatpak
   ```
-  The auto-detection prioritises `EDMC_OVERLAY_HOST_PYTHON`; otherwise it falls back to `overlay_client/.venv/bin/python`.
+  The auto-detection prioritises `EDMC_OVERLAY_HOST_PYTHON`; otherwise it falls back to the host's system `python3`.
 
 ## The overlay becomes crunchy/difficult to read on Proton
 A CMDR using the Windows version of EDMCModernOverlay within Proton reported heavy distortion of the overlay (reported on <https://github.com/SweetJonnySauce/EDMCModernOverlay/issues/169>). Their solution was to use Proton Experimental when they launch Elite Dangerous.

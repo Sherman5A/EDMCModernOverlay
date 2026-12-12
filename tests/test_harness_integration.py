@@ -45,6 +45,19 @@ def test_harness_bootstrap_startup_smoke(harness_runtime: tuple[object, object, 
     assert callable(getattr(runtime, "handle_journal", None))
 
 
+def test_harness_runtime_uses_configured_overlay_python(
+    harness_runtime: tuple[object, object, OverlayCaptureAdapter],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _harness, runtime, _adapter = harness_runtime
+    override = tmp_path / "overlay-python"
+    override.write_text("", encoding="utf-8")
+    monkeypatch.setenv("EDMC_OVERLAY_PYTHON", str(override))
+
+    assert runtime._locate_overlay_python() == [str(override)]
+
+
 def test_harness_adapter_captures_overlay_message(harness_runtime: tuple[object, object, OverlayCaptureAdapter]) -> None:
     _harness, runtime, adapter = harness_runtime
 

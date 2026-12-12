@@ -198,6 +198,26 @@ def test_labwc_session_is_detected_as_labwc(monkeypatch, tmp_path):
     assert runtime._detect_wayland_compositor() == "labwc"
 
 
+def test_overlay_python_uses_system_python_not_plugin_venv(monkeypatch, tmp_path):
+    runtime = _make_runtime(monkeypatch, tmp_path)
+    monkeypatch.setattr(load.sys, "platform", "linux")
+    monkeypatch.setattr(load.shutil, "which", lambda name: "/usr/bin/python3" if name == "python3" else None)
+
+    assert runtime._locate_overlay_python() == ["/usr/bin/python3"]
+
+
+def test_overlay_python_uses_installer_selected_interpreter_on_windows(monkeypatch, tmp_path):
+    state_dir = tmp_path / "state"
+    monkeypatch.setenv("EDMC_OVERLAY_STATE_DIR", str(state_dir))
+    runtime = _make_runtime(monkeypatch, tmp_path)
+    selected_python = tmp_path / "system-python.exe"
+    selected_python.write_text("", encoding="utf-8")
+    (state_dir / "overlay_python.txt").write_text(str(selected_python), encoding="utf-8-sig")
+    monkeypatch.setattr(load.sys, "platform", "win32")
+
+    assert runtime._locate_overlay_python() == [str(selected_python)]
+
+
 def test_repeated_start_stop_is_idempotent(monkeypatch, tmp_path):
     runtime = _make_runtime(monkeypatch, tmp_path)
 

@@ -1451,10 +1451,10 @@ class _PluginRuntime:
         python_command = self._locate_overlay_python(launch_env)
         if python_command is None:
             _log(
-                "Overlay client environment not found. Create overlay_client/.venv (or set EDMC_OVERLAY_PYTHON) and restart EDMC Modern Overlay."
+                "System Python for the overlay client was not found. Install Python 3 and PyQt6, or set EDMC_OVERLAY_PYTHON."
             )
             LOGGER.error(
-                "Overlay launch aborted: no overlay Python interpreter available under overlay_client/.venv or EDMC_OVERLAY_PYTHON."
+                "Overlay launch aborted: no system Python interpreter is available."
             )
             return False
         command = [*python_command, "-m", "overlay_client.overlay_client"]
@@ -2380,11 +2380,11 @@ class _PluginRuntime:
 
         candidate = self._locate_overlay_python(overlay_env)
         if candidate:
-            LOGGER.debug("Using controller Python from overlay client environment: %s", candidate[0])
+            LOGGER.debug("Using system Python for Overlay Controller: %s", candidate[0])
             return candidate
         raise RuntimeError(
             "No Python interpreter available to launch the Overlay Controller. "
-            "Create overlay_client/.venv or set EDMC_OVERLAY_CONTROLLER_PYTHON."
+            "Install Python 3 or set EDMC_OVERLAY_CONTROLLER_PYTHON."
         )
 
     def _overlay_controller_launch_sequence(self, source: LaunchSource = "chat") -> None:
@@ -3306,7 +3306,7 @@ class _PluginRuntime:
                 log_method("Overlay legacy_raw: %s", legacy_serialised)
 
     def _locate_overlay_python(self, overlay_env: Optional[Dict[str, str]] = None) -> Optional[List[str]]:
-        env_override = os.getenv("EDMC_OVERLAY_PYTHON")
+        env_override = (overlay_env or {}).get("EDMC_OVERLAY_PYTHON") or os.getenv("EDMC_OVERLAY_PYTHON")
         if env_override:
             override_path = Path(env_override).expanduser()
             if override_path.exists():
@@ -3319,16 +3319,24 @@ class _PluginRuntime:
             if command:
                 return command
 
-        overlay_client_root = self.plugin_dir / "overlay_client"
-        venv_path = (
-            overlay_client_root
-            / ".venv"
-            / ("Scripts" if os.name == "nt" else "bin")
-            / ("python.exe" if os.name == "nt" else "python")
-        )
-        if venv_path.exists():
-            LOGGER.debug("Using overlay client Python interpreter at %s", venv_path)
-            return [str(venv_path)]
+        if sys.platform.startswith("win"):
+            configured_python = self._state_dir / "overlay_python.txt"
+            try:
+                configured_path = Path(configured_python.read_text(encoding="utf-8-sig").strip()).expanduser()
+            except OSError:
+                configured_path = None
+            if configured_path and configured_path.is_file():
+                LOGGER.debug("Using system Python configured by the installer at %s", configured_path)
+                return [str(configured_path)]
+
+        if sys.platform.startswith("linux") and os.access("/usr/bin/python3", os.X_OK):
+            LOGGER.debug("Using system Python interpreter at /usr/bin/python3")
+            return ["/usr/bin/python3"]
+
+        system_python = shutil.which("python3") or shutil.which("python")
+        if system_python:
+            LOGGER.debug("Using system Python interpreter at %s", system_python)
+            return [system_python]
 
         return None
 
@@ -3343,7 +3351,7 @@ class _PluginRuntime:
         if host_python is None:
             if not self._flatpak_host_warning_emitted:
                 LOGGER.warning(
-                    "Flatpak detected but no host Python interpreter found. Ensure overlay_client/.venv exists (or set EDMC_OVERLAY_HOST_PYTHON) with the overlay dependencies."
+                    "Flatpak detected but no host Python interpreter found. Install the overlay dependencies for host Python or set EDMC_OVERLAY_HOST_PYTHON."
                 )
                 self._flatpak_host_warning_emitted = True
             return None
@@ -3373,16 +3381,7 @@ class _PluginRuntime:
             if override_path.exists():
                 return str(override_path)
             LOGGER.debug("EDMC_OVERLAY_HOST_PYTHON=%s does not exist; ignoring override", override_path)
-        candidate_dirs: Sequence[Path] = (
-            self.plugin_dir / "overlay_client" / ".venv" / "bin",
-            self.plugin_dir / "overlay_client" / ".venv" / "Scripts",
-        )
-        for directory in candidate_dirs:
-            for name in ("python3", "python"):
-                candidate = directory / name
-                if candidate.exists():
-                    return str(candidate)
-        return None
+        return "python3"
 
     def _detect_wayland_compositor(self) -> str:
         session = (os.environ.get("XDG_SESSION_TYPE") or "").lower()

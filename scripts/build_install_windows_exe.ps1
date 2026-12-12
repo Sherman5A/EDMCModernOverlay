@@ -135,7 +135,7 @@ $excludeDirs = @()
 $excludeRootDirs = @()
 $excludeFiles = @()
 $excludePatterns = @()
-$excludeSubstrings = @('overlay_client/.venv')
+$excludeSubstrings = @()
 
 if (Test-Path -LiteralPath $ExcludeManifest) {
     $excludes = Get-Content -LiteralPath $ExcludeManifest -Raw | ConvertFrom-Json

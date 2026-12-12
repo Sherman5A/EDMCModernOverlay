@@ -234,22 +234,6 @@ expand_dynamic_packages() {
     done
 }
 
-ensure_wayland_protocol_file() {
-    local protocol_path="/usr/share/wayland/wayland.xml"
-    if [[ -f "$protocol_path" ]]; then
-        return 0
-    fi
-    echo "⚠️  Missing Wayland protocol file: ${protocol_path}"
-    if is_ostree_system; then
-        echo "    rpm-ostree applies Wayland protocol packages after a reboot."
-        echo "    Please reboot, then re-run the installer to finish the Wayland setup."
-    else
-        echo "    Install your distro's Wayland protocol packages (e.g., wayland-protocols/wayland-devel) and re-run."
-    fi
-    log_verbose "Wayland protocol file missing at ${protocol_path}"
-    return 1
-}
-
 print_breaking_change_warning() {
     cat <<'EOF'
 ⚠️  Breaking upgrade notice
@@ -2006,12 +1990,12 @@ ensure_system_packages() {
         ostree_detected=1
     fi
     local packages=("${PROFILE_PACKAGES_CORE[@]}" "${PROFILE_PACKAGES_QT[@]}")
-    local fallback_notice="python3 python3-venv python3-pip rsync libxcb-cursor0 libxkbcommon-x11-0"
+    local fallback_notice="python3 python3-pyqt6 rsync libxcb-cursor0 libxkbcommon-x11-0"
     if [[ "$session_stack" == "wayland" && ${#PROFILE_PACKAGES_WAYLAND[@]} > 0 ]]; then
         packages+=("${PROFILE_PACKAGES_WAYLAND[@]}")
-        fallback_notice+=" wmctrl x11-utils"
+        fallback_notice+=" wmctrl x11-utils python3-pydbus"
     elif [[ "$session_stack" == "wayland" ]]; then
-        fallback_notice+=" wmctrl x11-utils"
+        fallback_notice+=" wmctrl x11-utils python3-pydbus"
     fi
     if [[ "${PLUGIN_DIR_KIND:-}" == "flatpak" && ${#PROFILE_PACKAGES_FLATPAK[@]} > 0 ]]; then
         packages+=("${PROFILE_PACKAGES_FLATPAK[@]}")
@@ -2028,8 +2012,7 @@ ensure_system_packages() {
     fi
 
     if [[ "$session_stack" == "wayland" && ${#PROFILE_PACKAGES_WAYLAND[@]} > 0 ]]; then
-        echo "ℹ️  Wayland session detected; including helper packages with the core dependencies."
-        echo "ℹ️  Wayland-specific Python dependencies install inside overlay_client/.venv; some distros require extra Wayland dev packages."
+        echo "ℹ️  Wayland session detected; including system Python helpers with the core dependencies."
     elif [[ "$session_stack" == "x11" && ${#PROFILE_PACKAGES_WAYLAND[@]} > 0 ]]; then
         echo "ℹ️  X11 session detected; skipping Wayland helper packages."
     elif [[ "$session_stack" == "unknown" && ${#PROFILE_PACKAGES_WAYLAND[@]} > 0 ]]; then
@@ -2130,89 +2113,18 @@ ensure_system_packages() {
     fi
 }
 
-create_venv_and_install() {
-    local target="$1"
-    log_verbose "Ensuring overlay_client virtualenv inside '$target' (dry-run=${DRY_RUN})."
-    if [[ "$DRY_RUN" == true ]]; then
-        echo "📝 [dry-run] Would ensure Python virtual environment at '$target/overlay_client/.venv' and install overlay_client requirements."
-        return
-    fi
-    if [[ ! -d "$target" ]]; then
-        echo "❌ Target directory '$target' not found while preparing virtual environment." >&2
-        exit 1
-    fi
-    pushd "$target" >/dev/null
-    if [[ ! -d overlay_client ]]; then
-        echo "❌ Missing overlay_client directory in $target. Aborting." >&2
-        popd >/dev/null
-        exit 1
-    fi
-
-    local rebuild_requested=0
-    if [[ -d overlay_client/.venv ]]; then
-        echo "ℹ️  Existing Python virtual environment detected at overlay_client/.venv."
-        if prompt_yes_no_default_no "Rebuild the overlay_client virtual environment?"; then
-            rebuild_requested=1
-        fi
-    fi
-
-    if (( rebuild_requested )); then
-        echo "🧹 Removing existing virtual environment before rebuilding..."
-        rm -rf overlay_client/.venv
-    fi
-
-    if [[ ! -d overlay_client/.venv ]]; then
-        echo "🐍 Creating Python virtual environment..."
-        log_command python3 -m venv overlay_client/.venv
-        python3 -m venv overlay_client/.venv --copies
-    fi
-
-    # shellcheck disable=SC1091
-    source overlay_client/.venv/bin/activate
-    echo "📦 Installing overlay client requirements..."
-    log_command pip install --upgrade pip
-    pip install --upgrade pip >/dev/null
-    log_command pip install -r overlay_client/requirements/base.txt
-    pip install -r overlay_client/requirements/base.txt
-
-    local session_stack
-    session_stack="$(detect_display_stack)"
-    if [[ "$session_stack" == "wayland" ]]; then
-        if ! ensure_wayland_protocol_file; then
-            deactivate
-            exit 1
-        fi
-        echo "📦 Installing Wayland-specific Python helpers into the virtualenv..."
-        log_command pip install -r overlay_client/requirements/wayland.txt
-        pip install -r overlay_client/requirements/wayland.txt
-        if [[ "$PROFILE_ID" == "fedora-ostree" ]]; then
-            echo "📦 Installing Bazzite Wayland build helpers into the virtualenv..."
-            log_command pip install pywayland PyQt6-Qt6
-            pip install pywayland PyQt6-Qt6
-        fi
-    else
-        echo "ℹ️  Skipping Wayland-specific Python helpers (session type: ${session_stack:-unknown})."
-    fi
-    deactivate
-
-    popd >/dev/null
-    log_verbose "overlay_client virtualenv ready at '$target/overlay_client/.venv'."
-}
-
 copy_initial_install() {
     local src="$1"
     local plugin_root="$2"
     echo "📁 Copying Modern Overlay into plugins directory..."
     log_verbose "Copying initial install from '$src' to '$plugin_root' (dry-run=${DRY_RUN})."
     if [[ "$DRY_RUN" == true ]]; then
-        echo "📝 [dry-run] Would copy '$(basename "$src")' into '$plugin_root' and set up overlay_client/.venv."
+        echo         echo "📝 [dry-run] Would copy '$(basename "$src")' into '$plugin_root'."
         return
     fi
     log_command cp -a "$src" "$plugin_root"
     cp -a "$src" "$plugin_root"
-    local target="${plugin_root}/$(basename "$src")"
     verify_checksums "$plugin_root" "installed plugin files"
-    create_venv_and_install "$target"
 }
 
 rsync_update_plugin() {
@@ -2220,16 +2132,15 @@ rsync_update_plugin() {
     local dest="$2"
     log_verbose "Updating existing installation at '$dest' from '$src' (dry-run=${DRY_RUN})."
     if [[ "$DRY_RUN" == true ]]; then
-        echo "📝 [dry-run] Would update existing installation in '$dest' using rsync while preserving overlay_client/.venv."
+        echo "📝 [dry-run] Would update existing installation in '$dest' using rsync."
         return
     fi
     if ! command -v rsync >/dev/null 2>&1; then
-        echo "❌ rsync is required to update the plugin without overwriting the virtualenv." >&2
+        echo "❌ rsync is required to update the plugin." >&2
         exit 1
     fi
 
     local excludes=(
-        "--exclude" "overlay_client/.venv/"
         "--exclude" "overlay_client/fonts/[Ee][Uu][Rr][Oo][Cc][Aa][Pp][Ss].ttf"
         "--exclude" "overlay_groupings.user.json"
     )
@@ -2239,12 +2150,6 @@ rsync_update_plugin() {
     rsync -av --delete "${excludes[@]}" "$src"/ "$dest"/
     log_verbose "rsync update completed for '$dest'."
     verify_checksums "$(dirname "$dest")" "updated plugin files"
-}
-
-ensure_existing_install() {
-    local dest="$1"
-    log_verbose "Ensuring existing install at '$dest' has up-to-date dependencies."
-    create_venv_and_install "$dest"
 }
 
 final_notes() {
@@ -2378,13 +2283,12 @@ PY
         copy_initial_install "$src_dir" "$PLUGIN_DIR"
     else
         echo "⚠️  An existing installation was detected at '$dest_dir'."
-        echo "    Plugin files will be replaced; you'll be prompted whether to rebuild overlay_client/.venv afterwards."
+        echo "    Plugin files will be replaced; system Python dependencies are managed by your package manager."
         if ! prompt_yes_no "Proceed with updating the installation?"; then
             echo "❌ Installation aborted by user to protect the existing virtual environment." >&2
             exit 1
         fi
         rsync_update_plugin "$src_dir" "$dest_dir"
-        ensure_existing_install "$dest_dir"
     fi
 
     maybe_install_eurocaps "$dest_dir"
