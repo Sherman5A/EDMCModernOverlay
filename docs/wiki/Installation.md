@@ -3,6 +3,8 @@
 - Python 3.10+
 - Elite Dangerous Market Connector installed
 - On Windows, Powershell 3 or greater is required for the Powershell installation option
+- The Linux installer installs `python3-pyqt6` (Arch: `python-pyqt6`) through the system package manager; Wayland adds `python3-pydbus` (Arch: `python-pydbus`).
+- The Windows installer installs PyQt6 into the selected system Python user site during setup.
 
 # Installation Options
 Chose one of three installation options (details below):

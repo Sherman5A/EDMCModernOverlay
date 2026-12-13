@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from overlay_client.controller_mode import ControllerModeProfile, ModeProfile
+from overlay_client.logging_utils import resolve_state_dir
 from overlay_controller.services import GroupStateService, PluginBridge
 from overlay_plugin.groupings_loader import GroupingsLoader
 
@@ -13,6 +14,7 @@ from overlay_plugin.groupings_loader import GroupingsLoader
 @dataclass
 class AppContext:
     root: Path
+    state_dir: Path
     shipped_path: Path
     user_groupings_path: Path
     cache_path: Path
@@ -32,11 +34,15 @@ def build_app_context(
     logger: Optional[Callable[..., None]] = None,
 ) -> AppContext:
     shipped_path = root / "overlay_groupings.json"
-    user_groupings_raw = os.environ.get("MODERN_OVERLAY_USER_GROUPINGS_PATH", root / "overlay_groupings.user.json")
+    state_dir = resolve_state_dir()
+    user_groupings_raw = os.environ.get(
+        "MODERN_OVERLAY_USER_GROUPINGS_PATH",
+        state_dir / "overlay_groupings.user.json",
+    )
     user_groupings_path = Path(user_groupings_raw)
-    cache_path = root / "overlay_group_cache.json"
-    settings_path = root / "overlay_settings.json"
-    port_path = root / "port.json"
+    cache_path = state_dir / "overlay_group_cache.json"
+    settings_path = state_dir / "overlay_settings.json"
+    port_path = Path(os.environ.get("EDMC_OVERLAY_PORT_FILE", state_dir / "port.json")).expanduser()
 
     groupings_loader = GroupingsLoader(shipped_path, user_groupings_path)
     group_state = GroupStateService(
@@ -62,11 +68,12 @@ def build_app_context(
         logger=logger,
     )
 
-    plugin_bridge = PluginBridge(root=root, logger=logger)
+    plugin_bridge = PluginBridge(root=root, port_path=port_path, logger=logger)
     force_render_override = plugin_bridge.force_render_override
 
     return AppContext(
         root=root,
+        state_dir=state_dir,
         shipped_path=shipped_path,
         user_groupings_path=user_groupings_path,
         cache_path=cache_path,

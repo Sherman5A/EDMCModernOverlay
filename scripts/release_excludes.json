@@ -22,14 +22,12 @@
     "EDMCModernOverlay.code-workspace",
     "Makefile",
     "overlay_groupings.user.json",
-    "overlay_settings.json",
-    "pyvenv.cfg"
+    "overlay_settings.json"
   ],
   "patterns": [
     "*.md"
   ],
   "substrings": [
-    "overlay_client/.venv",
     "overlay_client/fonts/preferred_fonts.txt",
     "overlay_client/fonts/emoji_fallbacks.txt"
   ]

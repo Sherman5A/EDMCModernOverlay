@@ -8,6 +8,12 @@ from pathlib import Path
 from typing import Optional
 
 
+def _prepare_writable_directory(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path):
+        pass
+
+
 def resolve_logs_dir(base_path: Path, log_dir_name: str = "EDMCModernOverlay") -> Path:
     """
     Resolve the directory to store overlay logs.
@@ -49,12 +55,50 @@ def resolve_logs_dir(base_path: Path, log_dir_name: str = "EDMCModernOverlay") -
     for base in candidates:
         try:
             target = base / log_dir_name
-            target.mkdir(parents=True, exist_ok=True)
+            _prepare_writable_directory(target)
             return target
         except Exception:
             continue
 
     temp_fallback = Path(tempfile.gettempdir()) / "EDMCModernOverlay" / log_dir_name
+    temp_fallback.mkdir(parents=True, exist_ok=True)
+    return temp_fallback
+
+
+def resolve_state_dir(state_dir_name: str = "EDMCModernOverlay") -> Path:
+    """Resolve a writable per-user directory for overlay runtime state."""
+    candidates = []
+    env_override = os.environ.get("EDMC_OVERLAY_STATE_DIR")
+    if env_override:
+        override_path = Path(env_override).expanduser()
+        if override_path.is_absolute():
+            candidates.append(override_path)
+
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if local_app_data:
+        candidates.append(Path(local_app_data).expanduser() / "EDMarketConnector" / state_dir_name)
+
+    home = Path.home()
+    state_default = home / ".local" / "state"
+    state_home = Path(os.environ.get("XDG_STATE_HOME", state_default)).expanduser()
+    if not state_home.is_absolute():
+        state_home = state_default
+    candidates.append(state_home / "EDMarketConnector" / state_dir_name)
+
+    cache_default = home / ".cache"
+    cache_home = Path(os.environ.get("XDG_CACHE_HOME", cache_default)).expanduser()
+    if not cache_home.is_absolute():
+        cache_home = cache_default
+    candidates.append(cache_home / "EDMarketConnector" / state_dir_name)
+
+    for candidate in candidates:
+        try:
+            _prepare_writable_directory(candidate)
+            return candidate
+        except OSError:
+            continue
+
+    temp_fallback = Path(tempfile.gettempdir()) / "EDMarketConnector" / state_dir_name
     temp_fallback.mkdir(parents=True, exist_ok=True)
     return temp_fallback
 

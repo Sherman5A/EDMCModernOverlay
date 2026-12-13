@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple
 
 import overlay_plugin.preferences_profile_helpers as profile_pref_helpers
+from overlay_client.logging_utils import resolve_state_dir
 
 from overlay_plugin.standalone_support import (
     STANDALONE_MODE_LABEL,
@@ -29,15 +30,6 @@ except Exception:  # pragma: no cover - running outside EDMC
     _edmc_config_module = None
     EDMC_CONFIG = None
     _edmc_number_from_string = None
-
-try:  # pragma: no cover - prefer package-relative import when available
-    from ..version import __version__ as MODERN_OVERLAY_VERSION  # type: ignore
-except Exception:  # pragma: no cover - running outside package layout
-    try:
-        from version import __version__ as MODERN_OVERLAY_VERSION  # type: ignore
-    except Exception:
-        MODERN_OVERLAY_VERSION = ""
-
 
 PREFERENCES_FILE = "overlay_settings.json"
 STATUS_BASE_MARGIN = 20
@@ -646,7 +638,8 @@ class Preferences:
 
     def __post_init__(self) -> None:
         self.plugin_dir = Path(self.plugin_dir)
-        self._path = self.plugin_dir / PREFERENCES_FILE
+        self._legacy_path = self.plugin_dir / PREFERENCES_FILE
+        self._path = resolve_state_dir() / PREFERENCES_FILE
         self._config_enabled = _config_available()
         if self._config_enabled:
             self._maybe_import_legacy_json()
@@ -669,8 +662,9 @@ class Preferences:
     # Persistence ---------------------------------------------------------
 
     def _read_shadow_data(self, *, silent: bool = False) -> Optional[Mapping[str, Any]]:
+        path = self._path if self._path.exists() else self._legacy_path
         try:
-            data = json.loads(self._path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return None
         except json.JSONDecodeError:
@@ -1046,6 +1040,7 @@ class PreferencesPanel:
         set_payload_exclusion_callback: Optional[Callable[[Sequence[str]], None]] = None,
         set_payload_spam_detection_callback: Optional[Callable[[bool, float, int, float], None]] = None,
         payload_logging_initial: Optional[bool] = None,
+        send_test_overlay_callback: Optional[Callable[[], None]] = None,
     ) -> None:
         from tkinter import ttk
         import tkinter.font as tkfont
@@ -1153,6 +1148,7 @@ class PreferencesPanel:
         self._payload_opacity_apply_in_progress = False
 
         self._send_test = send_test_callback
+        self._send_test_overlay = send_test_overlay_callback
         self._set_opacity = set_opacity_callback
         self._set_status = set_status_callback
         self._set_status_gutter = set_status_gutter_callback
@@ -3320,101 +3316,18 @@ class PreferencesPanel:
         self._status_var.set("Legacy rectangle sent via edmcoverlay API.")
 
     def _on_test_overlay(self) -> None:
-        overlay = self._legacy_overlay()
-        if overlay is None:
+        if self._send_test_overlay is None:
+            self._status_var.set("Test overlay is unavailable.")
             return
-        ttl = TEST_OVERLAY_TTL_SECONDS
-        # FDev media usage rules: https://forums.frontier.co.uk/threads/elite-dangerous-media-usage-rules.510879/
-        disclaimer = (
-            "The EDMCModernOverlay Test Overlay feature was created using assets and imagery from Elite Dangerous, with the permission of Frontier Developments plc, for non-commercial "
-            "purposes. It is not endorsed by nor reflects the views or opinions of Frontier Developments and no employee of Frontier Developments was involved in the making of it."
-        )
-        plugin_dir = self._preferences.plugin_dir
-        log_path = plugin_dir / "assets" / "ed-logo-test.log"
         try:
-            raw_lines = log_path.read_text(encoding="utf-8").splitlines()
-        except FileNotFoundError:
-            self._status_var.set(f"Test overlay payloads not found: {log_path}")
-            return
-        except Exception as exc:
-            self._status_var.set(f"Failed to read test overlay payloads: {exc}")
-            return
-
-        sent = 0
-        label_anchor: Optional[tuple[int, int, str]] = None
-        try:
-            for line in raw_lines:
-                brace = line.find("{")
-                if brace == -1:
-                    continue
-                payload = json.loads(line[brace:])
-                payload_type = payload.get("type")
-                if payload_type == "message":
-                    text_value = str(payload.get("text") or "")
-                    color_value = str(payload.get("color") or "white")
-                    x_val = int(payload.get("x", 0))
-                    y_val = int(payload.get("y", 0))
-                    size_value = str(payload.get("size") or "normal")
-                    overlay.send_message(
-                        str(payload.get("id") or ""),
-                        text_value,
-                        color_value,
-                        x_val,
-                        y_val,
-                        ttl=ttl,
-                        size=size_value,
-                    )
-                    if text_value.strip().lower() == "edmc modern overlay":
-                        label_anchor = (x_val, y_val, color_value)
-                    sent += 1
-                    continue
-                if payload_type == "shape":
-                    shape = str(payload.get("shape") or "")
-                    base = {
-                        "id": str(payload.get("id") or ""),
-                        "shape": shape,
-                        "color": payload.get("color") or "white",
-                        "ttl": ttl,
-                    }
-                    if shape == "vect":
-                        base["vector"] = payload.get("vector") or []
-                        overlay.send_raw(base)
-                        sent += 1
-                        continue
-                    if shape == "rect":
-                        base.update(
-                            {
-                                "fill": payload.get("fill") or "#00000000",
-                                "x": int(payload.get("x", 0)),
-                                "y": int(payload.get("y", 0)),
-                                "w": int(payload.get("w", 0)),
-                                "h": int(payload.get("h", 0)),
-                            }
-                        )
-                        overlay.send_raw(base)
-                        sent += 1
-                        continue
+            self._send_test_overlay()
         except Exception as exc:
             self._status_var.set(f"Test overlay failed: {exc}")
             return
 
-        version_text = f"v{MODERN_OVERLAY_VERSION}".strip()
-        if version_text and label_anchor is not None:
-            try:
-                anchor_x, anchor_y, anchor_color = label_anchor
-                line_height = 16
-                overlay.send_message(
-                    f"{OVERLAY_ID_PREFIX.lower()}logo-version",
-                    version_text,
-                    anchor_color or "#f5821f",
-                    int(anchor_x),
-                    int(anchor_y + line_height),
-                    ttl=ttl,
-                    size="normal",
-                )
-                sent += 1
-            except Exception as exc:
-                self._status_var.set(f"Test overlay failed: {exc}")
-                return
-
-        self._status_var.set(disclaimer)
+        self._status_var.set(
+            "The EDMCModernOverlay Test Overlay feature was created using assets and imagery from Elite Dangerous, "
+            "with the permission of Frontier Developments plc, for non-commercial purposes. It is not endorsed by "
+            "nor reflects the views or opinions of Frontier Developments and no employee of Frontier Developments "
+            "was involved in the making of it."
+        )

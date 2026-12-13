@@ -5,7 +5,7 @@ from pathlib import Path
 from overlay_controller.services.group_state import GroupSnapshot, GroupStateService
 
 
-def test_load_options_filters_by_cache(tmp_path: Path) -> None:
+def test_load_options_include_configured_groups_missing_from_cache(tmp_path: Path) -> None:
     shipped = tmp_path / "overlay_groupings.json"
     user = tmp_path / "overlay_groupings.user.json"
     cache = tmp_path / "overlay_group_cache.json"
@@ -34,8 +34,12 @@ def test_load_options_filters_by_cache(tmp_path: Path) -> None:
     service = GroupStateService(shipped_path=shipped, user_groupings_path=user, cache_path=cache)
     options = service.load_options()
 
-    assert options == ["PluginA: Group1"]
-    assert service.idprefix_entries == [("PluginA", "Group1")]
+    assert options == ["PluginA: Group1", "PluginA: Group2", "OnlyB"]
+    assert service.idprefix_entries == [
+        ("PluginA", "Group1"),
+        ("PluginA", "Group2"),
+        ("PluginB", "OnlyB"),
+    ]
 
 
 def test_load_options_prefixes_only_labels_missing_plugin_name(tmp_path: Path) -> None:

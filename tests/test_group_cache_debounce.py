@@ -3,6 +3,14 @@ import json
 import group_cache
 import pytest
 
+
+def test_group_cache_path_uses_overlay_user_state_dir(monkeypatch, tmp_path):
+    state_dir = tmp_path / "overlay-state"
+    monkeypatch.setenv("EDMC_OVERLAY_STATE_DIR", str(state_dir))
+
+    assert group_cache.resolve_cache_path() == state_dir / "overlay_group_cache.json"
+
+
 def test_group_cache_configure_debounce_reschedules(monkeypatch, tmp_path):
     timers = []
 

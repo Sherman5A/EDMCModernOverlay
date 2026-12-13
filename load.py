@@ -101,6 +101,7 @@ if __package__:
     from .EDMCOverlay.edmcoverlay import normalise_legacy_payload
     from .group_cache import GroupPlacementCache
     from .overlay_client import env_overrides as env_overrides_helper
+    from .overlay_client.logging_utils import resolve_logs_dir, resolve_state_dir
 else:  # pragma: no cover - EDMC loads as top-level module
     from version import __version__ as MODERN_OVERLAY_VERSION, DEV_MODE_ENV_VAR, is_dev_build
     from overlay_plugin.lifecycle import LifecycleTracker
@@ -176,6 +177,7 @@ else:  # pragma: no cover - EDMC loads as top-level module
     from EDMCOverlay.edmcoverlay import normalise_legacy_payload
     from group_cache import GroupPlacementCache
     import overlay_client.env_overrides as env_overrides_helper
+    from overlay_client.logging_utils import resolve_logs_dir, resolve_state_dir
 
 PLUGIN_NAME = "EDMCModernOverlay"
 PLUGIN_VERSION = MODERN_OVERLAY_VERSION
@@ -544,8 +546,6 @@ class _PluginRuntime:
         self._payload_log_handler: Optional[logging.Handler] = None
         self._log_retention_override: Optional[int] = None
         self._plugin_prefix_map: Dict[str, str] = self._load_plugin_prefix_map()
-        self._payload_filter_path = self.plugin_dir / "debug.json"
-        self._dev_settings_path = self.plugin_dir / "dev_settings.json"
         self._payload_filter_mtime: Optional[float] = None
         self._dev_settings_mtime: Optional[float] = None
         self._payload_filter_excludes: Set[str] = set()
@@ -556,6 +556,19 @@ class _PluginRuntime:
         self._trace_payload_prefixes: Tuple[str, ...] = ()
         self._capture_client_stderrout: bool = False
         self._dev_settings: Dict[str, Any] = deepcopy(DEFAULT_DEV_SETTINGS)
+        self._state_dir = resolve_state_dir()
+        self._payload_filter_path = self._state_dir / "debug.json"
+        self._legacy_payload_filter_path = self.plugin_dir / "debug.json"
+        self._dev_settings_path = self._state_dir / "dev_settings.json"
+        self._legacy_dev_settings_path = self.plugin_dir / "dev_settings.json"
+        self._migrate_runtime_config(self._legacy_payload_filter_path, self._payload_filter_path)
+        self._migrate_runtime_config(self._legacy_dev_settings_path, self._dev_settings_path)
+        port_file_override = os.environ.get("EDMC_OVERLAY_PORT_FILE")
+        self._port_file_path = (
+            Path(port_file_override).expanduser().resolve()
+            if port_file_override
+            else self._state_dir / "port.json"
+        )
         self._flatpak_context = self._detect_flatpak_context()
         self._flatpak_spawn_warning_emitted = False
         self._flatpak_host_warning_emitted = False
@@ -578,9 +591,20 @@ class _PluginRuntime:
         self._command_helper_prefix: Optional[str] = None
         self._controller_active_group: Optional[Tuple[str, str]] = None
         self._prefs_worker = PrefsWorker(self._lifecycle, LOGGER)
-        register_grouping_store(self.plugin_dir / "overlay_groupings.json")
+        self._groupings_user_path = self._state_dir / "overlay_groupings.user.json"
+        legacy_groupings_path = self.plugin_dir / "overlay_groupings.user.json"
+        if not self._groupings_user_path.exists() and legacy_groupings_path.is_file():
+            try:
+                migration_path = self._groupings_user_path.with_suffix(".json.migrate.tmp")
+                migration_path.write_bytes(legacy_groupings_path.read_bytes())
+                migration_path.replace(self._groupings_user_path)
+            except OSError as exc:
+                LOGGER.warning("Unable to migrate user groupings from %s: %s", legacy_groupings_path, exc)
+        register_grouping_store(
+            self.plugin_dir / "overlay_groupings.json",
+            user_path=self._groupings_user_path,
+        )
         ensure_runtime_command_groups(logger=LOGGER)
-        self._groupings_user_path = self.plugin_dir / "overlay_groupings.user.json"
         self._plugin_group_state = PluginGroupStateManager(
             shipped_path=self.plugin_dir / "overlay_groupings.json",
             user_path=self._groupings_user_path,
@@ -621,7 +645,7 @@ class _PluginRuntime:
         self._controller_launch_thread: Optional[threading.Thread] = None
         self._controller_process: Optional[subprocess.Popen] = None
         self._controller_status_id = f"{PLUGIN_NAME}-controller-status"
-        self._controller_pid_path = self.plugin_dir / "overlay_controller.pid"
+        self._controller_pid_path = self._state_dir / "overlay_controller.pid"
         self._last_override_reload_nonce: Optional[str] = None
         self._lifecycle.track_handle(self.broadcaster)
 
@@ -897,7 +921,7 @@ class _PluginRuntime:
         return {"value": numeric, "name": str(level_name)}
 
     def _write_port_file(self) -> None:
-        target = self.plugin_dir / "port.json"
+        target = self._port_file_path
         data = {
             "port": self.broadcaster.port,
             "version": PLUGIN_VERSION,
@@ -907,12 +931,23 @@ class _PluginRuntime:
             data["flatpak"] = True
             if self._flatpak_context.get("app_id"):
                 data["flatpak_app"] = self._flatpak_context["app_id"]
+        target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(data, indent=2), encoding="utf-8")
         _log(f"Wrote port.json with port {self.broadcaster.port} (plugin version {PLUGIN_VERSION})")
 
+    @staticmethod
+    def _migrate_runtime_config(source: Path, target: Path) -> None:
+        if target.exists() or not source.is_file():
+            return
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(source.read_bytes())
+        except OSError as exc:
+            LOGGER.warning("Unable to migrate runtime config from %s to %s: %s", source, target, exc)
+
     def _delete_port_file(self) -> None:
         try:
-            (self.plugin_dir / "port.json").unlink()
+            self._port_file_path.unlink()
         except FileNotFoundError:
             pass
 
@@ -1066,22 +1101,7 @@ class _PluginRuntime:
             self._rebroadcast_last_config()
 
     def _resolve_payload_logs_dir(self) -> Path:
-        plugin_root = self.plugin_dir.resolve()
-        candidates = []
-        parents = plugin_root.parents
-        if len(parents) >= 2:
-            candidates.append(parents[1] / "logs")
-        if len(parents) >= 1:
-            candidates.append(parents[0] / "logs")
-        candidates.append(Path.cwd() / "logs")
-        for base in candidates:
-            try:
-                target = base / PAYLOAD_LOG_DIR_NAME
-                target.mkdir(parents=True, exist_ok=True)
-                return target
-            except OSError:
-                continue
-        return plugin_root
+        return resolve_logs_dir(self.plugin_dir, log_dir_name=PAYLOAD_LOG_DIR_NAME)
 
     def _ensure_default_debug_config(self) -> bool:
         template = DEFAULT_DEBUG_CONFIG
@@ -1431,10 +1451,10 @@ class _PluginRuntime:
         python_command = self._locate_overlay_python(launch_env)
         if python_command is None:
             _log(
-                "Overlay client environment not found. Create overlay_client/.venv (or set EDMC_OVERLAY_PYTHON) and restart EDMC Modern Overlay."
+                "System Python for the overlay client was not found. Install Python 3 and PyQt6, or set EDMC_OVERLAY_PYTHON."
             )
             LOGGER.error(
-                "Overlay launch aborted: no overlay Python interpreter available under overlay_client/.venv or EDMC_OVERLAY_PYTHON."
+                "Overlay launch aborted: no system Python interpreter is available."
             )
             return False
         command = [*python_command, "-m", "overlay_client.overlay_client"]
@@ -2360,11 +2380,11 @@ class _PluginRuntime:
 
         candidate = self._locate_overlay_python(overlay_env)
         if candidate:
-            LOGGER.debug("Using controller Python from overlay client environment: %s", candidate[0])
+            LOGGER.debug("Using system Python for Overlay Controller: %s", candidate[0])
             return candidate
         raise RuntimeError(
             "No Python interpreter available to launch the Overlay Controller. "
-            "Create overlay_client/.venv or set EDMC_OVERLAY_CONTROLLER_PYTHON."
+            "Install Python 3 or set EDMC_OVERLAY_CONTROLLER_PYTHON."
         )
 
     def _overlay_controller_launch_sequence(self, source: LaunchSource = "chat") -> None:
@@ -2507,7 +2527,7 @@ class _PluginRuntime:
         _log("Overlay client restart triggered.")
 
     def reset_group_cache(self) -> bool:
-        cache_path = self.plugin_dir / "overlay_group_cache.json"
+        cache_path = self._state_dir / "overlay_group_cache.json"
         try:
             cache = GroupPlacementCache(cache_path, debounce_seconds=0.1, logger=LOGGER)
             cache.reset()
@@ -3286,7 +3306,7 @@ class _PluginRuntime:
                 log_method("Overlay legacy_raw: %s", legacy_serialised)
 
     def _locate_overlay_python(self, overlay_env: Optional[Dict[str, str]] = None) -> Optional[List[str]]:
-        env_override = os.getenv("EDMC_OVERLAY_PYTHON")
+        env_override = (overlay_env or {}).get("EDMC_OVERLAY_PYTHON") or os.getenv("EDMC_OVERLAY_PYTHON")
         if env_override:
             override_path = Path(env_override).expanduser()
             if override_path.exists():
@@ -3299,16 +3319,24 @@ class _PluginRuntime:
             if command:
                 return command
 
-        overlay_client_root = self.plugin_dir / "overlay_client"
-        venv_path = (
-            overlay_client_root
-            / ".venv"
-            / ("Scripts" if os.name == "nt" else "bin")
-            / ("python.exe" if os.name == "nt" else "python")
-        )
-        if venv_path.exists():
-            LOGGER.debug("Using overlay client Python interpreter at %s", venv_path)
-            return [str(venv_path)]
+        if sys.platform.startswith("win"):
+            configured_python = self._state_dir / "overlay_python.txt"
+            try:
+                configured_path = Path(configured_python.read_text(encoding="utf-8-sig").strip()).expanduser()
+            except OSError:
+                configured_path = None
+            if configured_path and configured_path.is_file():
+                LOGGER.debug("Using system Python configured by the installer at %s", configured_path)
+                return [str(configured_path)]
+
+        if sys.platform.startswith("linux") and os.access("/usr/bin/python3", os.X_OK):
+            LOGGER.debug("Using system Python interpreter at /usr/bin/python3")
+            return ["/usr/bin/python3"]
+
+        system_python = shutil.which("python3") or shutil.which("python")
+        if system_python:
+            LOGGER.debug("Using system Python interpreter at %s", system_python)
+            return [system_python]
 
         return None
 
@@ -3323,7 +3351,7 @@ class _PluginRuntime:
         if host_python is None:
             if not self._flatpak_host_warning_emitted:
                 LOGGER.warning(
-                    "Flatpak detected but no host Python interpreter found. Ensure overlay_client/.venv exists (or set EDMC_OVERLAY_HOST_PYTHON) with the overlay dependencies."
+                    "Flatpak detected but no host Python interpreter found. Install the overlay dependencies for host Python or set EDMC_OVERLAY_HOST_PYTHON."
                 )
                 self._flatpak_host_warning_emitted = True
             return None
@@ -3353,16 +3381,7 @@ class _PluginRuntime:
             if override_path.exists():
                 return str(override_path)
             LOGGER.debug("EDMC_OVERLAY_HOST_PYTHON=%s does not exist; ignoring override", override_path)
-        candidate_dirs: Sequence[Path] = (
-            self.plugin_dir / "overlay_client" / ".venv" / "bin",
-            self.plugin_dir / "overlay_client" / ".venv" / "Scripts",
-        )
-        for directory in candidate_dirs:
-            for name in ("python3", "python"):
-                candidate = directory / name
-                if candidate.exists():
-                    return str(candidate)
-        return None
+        return "python3"
 
     def _detect_wayland_compositor(self) -> str:
         session = (os.environ.get("XDG_SESSION_TYPE") or "").lower()
@@ -3380,6 +3399,10 @@ class _PluginRuntime:
             return "gnome-shell"
         if "COSMIC" in current_desktop:
             return "cosmic"
+        if "LABWC" in current_desktop:
+            return "labwc"
+        if "WLROOTS" in current_desktop:
+            return "wlroots"
         if env.get("WAYLAND_DISPLAY", "").startswith("wayland-"):
             return "unknown"
         return "unknown"
@@ -3409,6 +3432,9 @@ class _PluginRuntime:
 
     def _build_overlay_environment(self) -> Dict[str, str]:
         env = dict(os.environ)
+        env["EDMC_OVERLAY_STATE_DIR"] = str(self._state_dir)
+        env["EDMC_OVERLAY_PORT_FILE"] = str(self._port_file_path)
+        env["MODERN_OVERLAY_USER_GROUPINGS_PATH"] = str(self._groupings_user_path)
         session = (env.get("XDG_SESSION_TYPE") or "").lower()
         compositor = self._detect_wayland_compositor()
         force_xwayland = bool(self._preferences.force_xwayland)
@@ -3430,7 +3456,7 @@ class _PluginRuntime:
                 env.setdefault("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1")
                 env.setdefault("QT_WAYLAND_LAYER_SHELL", "1")
             else:
-                env["QT_QPA_PLATFORM"] = env.get("QT_QPA_PLATFORM", "xcb")
+                env["QT_QPA_PLATFORM"] = "xcb" if force_xwayland else env.get("QT_QPA_PLATFORM", "xcb")
                 env.setdefault("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1")
         try:
             overrides_path = self.plugin_dir / "overlay_client" / "env_overrides.json"
@@ -3634,6 +3660,7 @@ def plugin_prefs(parent, cmdr: str, is_beta: bool):  # pragma: no cover - option
     )
     try:
         plugin_runtime = _plugin
+        test_overlay_callback = plugin_runtime.send_test_overlay if plugin_runtime else None
         status_callback = plugin_runtime.set_show_status_preference if plugin_runtime else None
         status_gutter_callback = plugin_runtime.set_status_gutter_preference if plugin_runtime else None
         debug_corner_callback = plugin_runtime.set_debug_overlay_corner_preference if plugin_runtime else None
@@ -3729,6 +3756,7 @@ def plugin_prefs(parent, cmdr: str, is_beta: bool):  # pragma: no cover - option
             set_payload_exclusion_callback=payload_exclusion_callback,
             set_payload_spam_detection_callback=payload_spam_detection_callback,
             payload_logging_initial=plugin_runtime._payload_logging_enabled if plugin_runtime else None,
+            send_test_overlay_callback=test_overlay_callback,
         )
     except Exception as exc:
         LOGGER.exception("Failed to build preferences panel: %s", exc)

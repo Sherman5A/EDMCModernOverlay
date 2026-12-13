@@ -20,9 +20,6 @@ from typing import Iterable
 DEFAULT_MANIFEST = "checksums.txt"
 DEFAULT_TARGET_DIR = "EDMCModernOverlay"
 
-DEFAULT_EXCLUDE_SUBSTRINGS = {"overlay_client/.venv"}
-
-
 def hash_file(path: pathlib.Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -71,7 +68,7 @@ def load_excludes(manifest_path: pathlib.Path) -> dict:
         "root_directories": set(data.get("root_directories", [])),
         "files": set(data.get("files", [])) | {DEFAULT_MANIFEST, ".DS_Store"},
         "patterns": list(data.get("patterns", [])),
-        "substrings": set(data.get("substrings", [])) | DEFAULT_EXCLUDE_SUBSTRINGS,
+        "substrings": set(data.get("substrings", [])),
     }
 
 
@@ -180,11 +177,6 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help=f"Path to an existing manifest to verify (default: <root>/{DEFAULT_MANIFEST}).",
     )
-    parser.add_argument(
-        "--include-venv",
-        action="store_true",
-        help="Include the overlay_client/.venv directory (excluded by default).",
-    )
     return parser.parse_args()
 
 
@@ -202,9 +194,6 @@ def main() -> int:
             print(f"Exclude manifest '{excludes_path}' not found.", file=sys.stderr)
             return 1
         excludes = load_excludes(excludes_path)
-        if args.include_venv:
-            excludes["substrings"].discard("overlay_client/.venv")
-
         if not manifest_path.is_file():
             print(f"Manifest '{manifest_path}' not found; cannot verify.", file=sys.stderr)
             return 1
@@ -270,8 +259,6 @@ def main() -> int:
         print(f"Exclude manifest '{excludes_path}' not found.", file=sys.stderr)
         return 1
     excludes = load_excludes(excludes_path)
-    if args.include_venv:
-        excludes["substrings"].discard("overlay_client/.venv")
     includes = args.include or []
 
     lines = list(build_manifest(root, target_dir, excludes, includes, skip_prefixes))

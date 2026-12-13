@@ -13,7 +13,7 @@ if str(ROOT) not in sys.path:
 import overlay_controller.overlay_controller as oc  # noqa: E402
 
 
-def test_idprefix_options_filtered_by_cache(tmp_path):
+def test_idprefix_options_include_configured_groups_missing_from_cache(tmp_path):
     groupings_path = tmp_path / "overlay_groupings.json"
     cache_path = tmp_path / "overlay_group_cache.json"
 
@@ -50,9 +50,12 @@ def test_idprefix_options_filtered_by_cache(tmp_path):
     )
     options = oc.OverlayConfigApp._load_idprefix_options(app)
 
-    # Only PluginA:Group1 should be present.
-    assert options == ["PluginA: Group1"]
-    assert getattr(app, "_idprefix_entries") == [("PluginA", "Group1")]
+    assert options == ["PluginA: Group1", "PluginA: Group2", "OnlyB"]
+    assert getattr(app, "_idprefix_entries") == [
+        ("PluginA", "Group1"),
+        ("PluginA", "Group2"),
+        ("PluginB", "OnlyB"),
+    ]
 
 
 def test_idprefix_options_prefixes_only_generic_labels(tmp_path):

@@ -36,7 +36,10 @@ GROUPINGS_PATH = ROOT_DIR / "overlay_groupings.json"
 PAYLOAD_LOG_DIR_NAME = "EDMCModernOverlay"
 PAYLOAD_LOG_BASENAMES = ("overlay-payloads.log", "overlay_payloads.log")
 MAX_ROWS = 500
-CONFIG_DIR = Path.home() / ".config" / "edmc_modern_overlay"
+CONFIG_HOME = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")).expanduser()
+if not CONFIG_HOME.is_absolute():
+    CONFIG_HOME = Path.home() / ".config"
+CONFIG_DIR = CONFIG_HOME / "edmc_modern_overlay"
 CONFIG_FILE = CONFIG_DIR / "payload_inspector.json"
 
 

@@ -12,6 +12,38 @@ from types import SimpleNamespace
 from overlay_client import launcher
 
 
+def test_resolve_port_file_uses_state_dir_when_no_explicit_path(tmp_path, monkeypatch):
+    monkeypatch.delenv("EDMC_OVERLAY_PORT_FILE", raising=False)
+    monkeypatch.setenv("EDMC_OVERLAY_STATE_DIR", str(tmp_path / "state"))
+
+    assert launcher.resolve_port_file(None) == tmp_path / "state" / "port.json"
+
+
+def test_resolve_port_file_defaults_to_user_state(tmp_path, monkeypatch):
+    monkeypatch.delenv("EDMC_OVERLAY_PORT_FILE", raising=False)
+    monkeypatch.delenv("EDMC_OVERLAY_STATE_DIR", raising=False)
+    monkeypatch.setattr(launcher, "resolve_state_dir", lambda: tmp_path / "state")
+
+    assert launcher.resolve_port_file(None) == tmp_path / "state" / "port.json"
+
+
+def test_resolve_state_file_migrates_legacy_config_to_user_state(tmp_path, monkeypatch):
+    plugin_dir = tmp_path / "readonly-plugin"
+    client_dir = plugin_dir / "overlay_client"
+    client_dir.mkdir(parents=True)
+    legacy = plugin_dir / "debug.json"
+    legacy.write_text('{"trace_enabled": true}', encoding="utf-8")
+    state_dir = tmp_path / "state"
+    monkeypatch.setattr(launcher, "CLIENT_DIR", client_dir)
+    monkeypatch.setenv("EDMC_OVERLAY_STATE_DIR", str(state_dir))
+
+    resolved = launcher._resolve_state_file("debug.json")
+
+    assert resolved == state_dir / "debug.json"
+    assert resolved.read_text(encoding="utf-8") == legacy.read_text(encoding="utf-8")
+    assert legacy.read_text(encoding="utf-8") == '{"trace_enabled": true}'
+
+
 def test_resolve_log_level_prefers_port(tmp_path, monkeypatch):
     port_path = tmp_path / "port.json"
     port_path.write_text(json.dumps({"log_level": {"value": 10, "name": "DEBUG"}}), encoding="utf-8")

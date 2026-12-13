@@ -341,22 +341,22 @@ check_required_packages() {
     case "$distro_id" in
         debian|ubuntu|pop|linuxmint|neon|zorin|kali|parrot)
             select_profile "debian" "dpkg" \
-                python3 python3-venv python3-pip rsync curl wmctrl \
+                python3 python3-pyqt6 python3-pydbus rsync curl wmctrl \
                 libxcb-cursor0 libxkbcommon-x11-0 x11-utils
             ;;
         fedora|rhel|centos|rocky|almalinux)
             select_profile "fedora" "rpm" \
-                python3 python3-pip python3-virtualenv rsync curl wmctrl \
+                python3 python3-pyqt6 python3-pydbus rsync curl wmctrl \
                 libxkbcommon libxkbcommon-x11 xcb-util-cursor xwininfo xprop
             ;;
         opensuse|opensuse-leap|opensuse-tumbleweed|sles)
             select_profile "opensuse" "rpm" \
-                python3 python3-pip python3-virtualenv rsync curl wmctrl \
+                python3 python3-pyqt6 python3-pydbus rsync curl wmctrl \
                 libxcb-cursor0 libxkbcommon-x11-0 xprop
             ;;
         arch|manjaro|endeavouros|steamos)
             select_profile "arch" "pacman" \
-                python python-pip rsync curl wmctrl \
+                python python-pyqt6 python-pydbus rsync curl wmctrl \
                 libxcb xcb-util-cursor libxkbcommon xorg-xprop
             ;;
     esac
@@ -366,25 +366,25 @@ check_required_packages() {
             case "$token" in
                 debian|ubuntu)
                     select_profile "debian" "dpkg" \
-                        python3 python3-venv python3-pip rsync curl wmctrl \
+                        python3 python3-pyqt6 python3-pydbus rsync curl wmctrl \
                         libxcb-cursor0 libxkbcommon-x11-0 x11-utils
                     break
                     ;;
                 fedora|rhel)
                     select_profile "fedora" "rpm" \
-                        python3 python3-pip python3-virtualenv rsync curl wmctrl \
+                        python3 python3-pyqt6 python3-pydbus rsync curl wmctrl \
                         libxkbcommon libxkbcommon-x11 xcb-util-cursor xwininfo xprop
                     break
                     ;;
                 suse)
                     select_profile "opensuse" "rpm" \
-                        python3 python3-pip python3-virtualenv rsync curl wmctrl \
+                        python3 python3-pyqt6 python3-pydbus rsync curl wmctrl \
                         libxcb-cursor0 libxkbcommon-x11-0 xprop
                     break
                     ;;
                 arch)
                     select_profile "arch" "pacman" \
-                        python python-pip rsync curl wmctrl \
+                        python python-pyqt6 python-pydbus rsync curl wmctrl \
                         libxcb xcb-util-cursor libxkbcommon xorg-xprop
                     break
                     ;;
@@ -452,55 +452,22 @@ abbrev_path() {
 
 check_python_modules() {
     print_header "Python Module Checks"
-    echo "Note: pywayland and PyQt6.QtWaylandClient are Wayland-only helpers."
-    local modules=(
-        pydbus
-        pywayland
-        PyQt6.QtWaylandClient
-    )
-    local interpreters=()
-    local venv_python="${OVERLAY_CLIENT_DIR}/.venv/bin/python"
-    if [[ -x "$venv_python" ]]; then
-        interpreters+=("$venv_python")
+    local interpreter="${EDMC_OVERLAY_PYTHON:-}"
+    if [[ -z "$interpreter" ]]; then
+        interpreter="$(command -v python3 || command -v python || true)"
     fi
-    if command -v python3 >/dev/null 2>&1; then
-        interpreters+=("$(command -v python3)")
-    fi
-    if ((${#interpreters[@]} == 0)); then
-        interpreters+=(python3)
+    if [[ -z "$interpreter" || ! -x "$interpreter" ]]; then
+        echo "System Python: <not found>"
+        return
     fi
 
-    for module in "${modules[@]}"; do
-        printf '%s:\n' "$module"
-        local found=0
-        for interpreter in "${interpreters[@]}"; do
-            local display
-            display=$(abbrev_path "$interpreter")
-            if [[ ! -x "$interpreter" ]]; then
-                printf '  %s: interpreter not executable\n' "$display"
-                continue
-            fi
-            local output
-            output=$("$interpreter" -c "import ${module}" 2>&1)
-            local status=$?
-            if [[ $status -eq 0 ]]; then
-                printf '  %s: available\n' "$display"
-                found=1
-                break
-            else
-                local summary="import_failed"
-                if [[ -n "$output" ]]; then
-                    if grep -q "ModuleNotFoundError" <<<"$output"; then
-                        summary="missing module"
-                    elif grep -q "ImportError" <<<"$output"; then
-                        summary="import error"
-                    fi
-                fi
-                printf '  %s: %s\n' "$display" "$summary"
-            fi
-        done
-        if [[ $found -eq 0 ]]; then
-            printf '  (module unavailable in checked interpreters)\n'
+    printf 'System Python: %s\n' "$(abbrev_path "$interpreter")"
+    "$interpreter" --version 2>&1 | sed 's/^/  /'
+    for module in PyQt6 pydbus; do
+        if "$interpreter" -c "import ${module}" >/dev/null 2>&1; then
+            printf '%s: available\n' "$module"
+        else
+            printf '%s: unavailable\n' "$module"
         fi
     done
 }
@@ -579,124 +546,6 @@ print_monitor_info() {
 
     if [[ $printed -eq 0 ]]; then
         echo "No monitor enumeration available (xrandr/swaymsg/hyprctl missing or failed)."
-    fi
-}
-
-check_virtualenv() {
-    print_header "Overlay Client Virtualenv"
-    local venv_dir="${OVERLAY_CLIENT_DIR}/.venv"
-    local venv_python="${venv_dir}/bin/python"
-    local venv_pip="${venv_dir}/bin/pip"
-    local requirements_file="${OVERLAY_CLIENT_DIR}/requirements.txt"
-
-    if [[ -d "$venv_dir" ]]; then
-        printf '.venv: %s\n' "$(abbrev_path "$venv_dir")"
-    else
-        printf '.venv: <missing>\n'
-    fi
-
-    if [[ -x "$venv_python" ]]; then
-        printf 'python: %s\n' "$(abbrev_path "$venv_python")"
-        local version
-        version=$("$venv_python" -V 2>&1)
-        printf 'python version: %s\n' "$version"
-    else
-        printf 'python: <missing>\n'
-    fi
-
-    if [[ -x "$venv_pip" ]]; then
-        local pip_version
-        pip_version=$("$venv_pip" --version 2>&1)
-        if [[ -n "${HOME:-}" && "$HOME" != "/" ]]; then
-            # shellcheck disable=SC2001
-            pip_version="$(printf '%s' "$pip_version" | sed "s#${HOME//\//\\/}#~#g")"
-        fi
-        printf 'pip: %s\n' "$pip_version"
-    else
-        printf 'pip: <missing>\n'
-    fi
-
-    if [[ -f "$requirements_file" ]]; then
-        printf 'requirements.txt: %s\n' "$(abbrev_path "$requirements_file")"
-    else
-        printf 'requirements.txt: <missing>\n'
-    fi
-
-    if [[ -x "$venv_python" && -f "$requirements_file" ]]; then
-        local check_output
-        if check_output="$("$venv_python" - "$requirements_file" <<'PY'
-import sys
-from pathlib import Path
-try:
-    import importlib.metadata as metadata
-except ImportError:
-    import importlib_metadata as metadata
-
-try:
-    from packaging.requirements import Requirement
-except Exception:
-    Requirement = None
-
-req_path = Path(sys.argv[1])
-missing = []
-evaluated = 0
-lines = req_path.read_text(encoding='utf-8').splitlines()
-
-for raw_line in lines:
-    line = raw_line.strip()
-    if not line or line.startswith('#'):
-        continue
-    candidate = line
-    if Requirement is not None:
-        try:
-            req = Requirement(candidate)
-        except Exception:
-            req = None
-        if req is not None:
-            if req.marker and not req.marker.evaluate():
-                continue
-            candidate = req.name
-    else:
-        candidate = candidate.split('#', 1)[0].strip()
-        for sep in ('[', ';', '<', '>', '=', '!', '~', ' ', '\t'):
-            idx = candidate.find(sep)
-            if idx != -1:
-                candidate = candidate[:idx]
-                break
-    name = candidate.strip()
-    if not name:
-        continue
-    evaluated += 1
-    try:
-        metadata.version(name)
-    except metadata.PackageNotFoundError:
-        missing.append(name)
-
-if not evaluated:
-    print('no installable requirements listed')
-elif missing:
-    print('missing packages: ' + ', '.join(sorted(set(missing))))
-    sys.exit(1)
-else:
-    print('requirements satisfied')
-PY
-)"; then
-            if [[ -n "$check_output" ]]; then
-                while IFS= read -r line; do
-                    printf '  %s\n' "$line"
-                done <<<"$check_output"
-            else
-                printf '  requirements status: ok\n'
-            fi
-        else
-            local status=$?
-            if [[ -n "$check_output" ]]; then
-                while IFS= read -r line; do
-                    printf '  %s\n' "$line"
-                done <<<"$check_output"
-            fi
-            printf '  requirements status: pip check failed (exit %d)\n' "$status"
-        fi
     fi
 }
 
@@ -1181,7 +1030,6 @@ print_environment
 print_command_availability
 print_monitor_info
 check_required_packages
-check_virtualenv
 check_python_modules
 check_wayland_helpers
 print_debug_overlay_snapshot

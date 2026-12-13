@@ -65,12 +65,6 @@ EDMCModernOverlay/
 |-- Makefile                        # Convenience build targets
 |-- conftest.py                     # Pytest configuration
 |-- overlay_groupings.json          # Shipped plugin group defaults
-|-- overlay_groupings.user.json     # User overrides (not in git)
-|-- overlay_group_cache.json        # Placement cache (runtime)
-|-- overlay_settings.json           # Preferences persisted by the plugin
-|-- debug.json                      # Debug toggles (dev builds)
-|-- dev_settings.json               # Dev-only flags
-`-- port.json                       # Runtime port + log level
 ```
 
 
@@ -79,13 +73,13 @@ EDMCModernOverlay/
 - Implements the documented EDMC hooks (`plugin_start3`, `plugin_stop`, `plugin_prefs`, `prefs_changed`, `journal_entry`); `plugin_app` explicitly returns `None`, so the Tk main thread stays idle.
 - Long-running work stays off the Tk thread. `WebSocketBroadcaster` runs on a daemon thread with its own asyncio loop, `OverlayWatchdog` supervises the client on another daemon thread, and `plugin_stop()` stops both and removes `port.json`.
 - Plugin-owned timers are guarded by `_config_timer_lock`, keeping rebroadcast scheduling thread-safe across shutdowns and restarts.
-- Plugin state lives inside this directory. `Preferences` reads and writes `overlay_settings.json`, while developer-only toggles (payload mirroring, tracing, stdout/stderr capture) live in `debug.json` and are only honoured in dev builds.
+- User settings, group overrides, cache data, logs, and runtime state are stored in per-user directories, not in the plugin installation. See [troubleshooting](troubleshooting.md#diagnostics) for their locations.
 - Logging integrates with EDMC’s logger via `_EDMCLogHandler`; optional payload mirroring and stdout/stderr capture are controlled via `debug.json` and still emit additional detail only when EDMC logging is set to DEBUG.
-- The overlay client launches with the dedicated `overlay_client/.venv` interpreter (or an override via `EDMC_OVERLAY_PYTHON`), keeping EDMC’s bundled Python environment untouched.
+- The overlay client launches with the system Python and dependencies resolved during installation (or an override via `EDMC_OVERLAY_PYTHON`), keeping EDMC’s bundled Python environment untouched.
 - Other plugins publish safely through `overlay_plugin.overlay_api.send_overlay_message`, which validates payload structure and size before handing messages to the broadcaster.
 - Platform-aware paths handle Windows-specific interpreter names and window flags while keeping Linux/macOS support intact.
 
-**Why are JSON preferences handled outside of EDMC?** The PyQt overlay process runs outside EDMC’s Python interpreter and reads `overlay_settings.json` directly so it can pick up the latest settings without importing EDMC modules. Storing the preferences here keeps a single source of truth that both the plugin and the external client can access.
+**Why are JSON preferences handled outside of EDMC?** The PyQt overlay process runs outside EDMC’s Python interpreter and reads `overlay_settings.json` from the per-user runtime state directory, so it can pick up the latest settings without importing EDMC modules. The plugin and external client share that user-writable source without writing into the plugin installation.
 
 ## Why do I need a license for EUROCAPS.ttf
 
@@ -156,22 +150,21 @@ When running under X11/Wayland the overlay lets the compositor manage its window
 
 Modern Overlay now ships with compositor-aware helpers and multiple fallbacks. The plugin publishes the detected session type/compositor in every `OverlayConfig` message, and all decisions are logged when EDMC logging is set to DEBUG. To get the most out of the Wayland path:
 
-- **wlroots compositors (Sway, Wayfire, Hyprland):** The installer pulls in `pywayland>=0.4.15` inside `overlay_client/.venv` on Wayland; ensure `swaymsg`/`hyprctl` are available on `PATH`. The client requests a layer-shell surface so the HUD stays above fullscreen apps and uses compositor-side input suppression. If you skipped the installer or need to reinstall manually:
+- **wlroots compositors (Sway, Wayfire, Hyprland, labwc):** Choose the mode based on how the game is exposed. If the game appears in `wmctrl -lGx` (as with many Steam/Proton setups), set `force_xwayland` to **true** so the overlay and game both use XWayland and the overlay can follow the tracked game geometry; this is the recommended labwc setting for that case. For a native Wayland game, `force_xwayland=false` requests native layer-shell stacking, but the client does not yet track native labwc game-window geometry. Layer-shell controls stacking, but does not provide that geometry. See [troubleshooting](troubleshooting.md#where-to-find-logs) for the state directory location. The Linux installer uses your distro's Python Qt package; ensure `swaymsg`/`hyprctl` are available on `PATH` for compositors that provide those CLIs. If you skipped the installer, use the [Linux installation guide](wiki/Installation.md) for runtime package requirements.
   ```bash
-  cd /path/to/EDMCModernOverlay
-  source overlay_client/.venv/bin/activate
-  pip install pywayland
-  # swaymsg/hyprctl live under /usr/bin after installing sway or hyprland.
-  # Append /usr/bin to PATH (only if not already present):
-  if ! echo "$PATH" | tr ':' '\n' | grep -qx '/usr/bin'; then
-    echo 'export PATH="/usr/bin:$PATH"' >> ~/.bashrc   # adjust for zsh/fish as needed
-  fi
-  source ~/.bashrc
+  # Debian/Ubuntu:
+  sudo apt install python3 python3-pyqt6 python3-pydbus
+  # Fedora:
+  sudo dnf install python3 python3-pyqt6 python3-pydbus
   ```
-- **KDE Plasma (KWin):** Set `force_xwayland` to **false** in `overlay_settings.json`. KWin—Plasma handles Wayland windows natively, and forcing XWayland can break input/stacking.
+- **KDE Plasma (KWin):** Set `force_xwayland` to **false** in the per-user `overlay_settings.json`. KWin—Plasma handles Wayland windows natively, and forcing XWayland can break input/stacking. The Linux installer installs `python3-pydbus` through the distro package manager for KWin scripting.
 
 - **XWayland mode:** On Wayland sessions the overlay forces itself to launch under XWayland for compatibility. Keep this path in mind on GNOME Shell (Wayland), where native layer-shell hooks are not yet available; the overlay behaves like it does on X11 and stays pinned above Elite.
   ```bash
   # Example for Debian/Ubuntu; xprop/xwininfo ship in x11-utils and swaymsg comes with sway.
   sudo apt install wmctrl x11-utils sway
   ```
+
+### Runtime Python packages
+
+The Linux installer resolves `PyQt6` from distro packages (`python3-pyqt6`, or `python-pyqt6` on Arch); it adds `pydbus` (`python3-pydbus` / `python-pydbus`) for Wayland sessions. `pydbus` supports KWin click-through and is optional on other compositors. The overlay no longer installs `pywayland` or `PyQt6-Qt6`: they are not required runtime imports. On Windows, the installer installs `PyQt6` into the selected system Python user site at setup time.

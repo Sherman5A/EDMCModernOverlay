@@ -106,7 +106,7 @@ class _WaylandIntegration(_IntegrationBase):
             compositor or "unknown",
             self._context.force_xwayland,
         )
-        if compositor in {"sway", "wayfire", "wlroots", "hyprland"}:
+        if compositor in {"sway", "wayfire", "wlroots", "hyprland", "labwc"}:
             self._initialise_layer_shell(window)
         elif compositor == "kwin":
             self._logger.debug("KWin Wayland detected; relying on Qt input flags for click-through")

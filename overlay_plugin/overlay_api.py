@@ -161,7 +161,7 @@ def unregister_publisher() -> None:
     _publisher = None
 
 
-def register_grouping_store(path: Union[str, Path]) -> None:
+def register_grouping_store(path: Union[str, Path], *, user_path: Optional[Union[str, Path]] = None) -> None:
     """Expose the overlay grouping JSON so other plugins can edit it."""
 
     resolved = Path(path)
@@ -169,9 +169,10 @@ def register_grouping_store(path: Union[str, Path]) -> None:
         raise PluginGroupingError("register_grouping_store must target the shipped overlay_groupings.json, not the user file")
     if resolved.name != "overlay_groupings.json":
         _log_warning("register_grouping_store expected overlay_groupings.json, got %s", resolved.name)
+    resolved_user_path = Path(user_path) if user_path is not None else None
 
     global _grouping_store
-    _grouping_store = _PluginGroupingStore(resolved)
+    _grouping_store = _PluginGroupingStore(resolved, user_path=resolved_user_path)
 
 
 def unregister_grouping_store() -> None:
@@ -718,10 +719,11 @@ class _GroupingUpdate:
 
 
 class _PluginGroupingStore:
-    """Read/write access to overlay_groupings.json for plugin grouping updates."""
+    """Read/write grouping updates, optionally persisted as user-layer overrides."""
 
-    def __init__(self, path: Path) -> None:
-        self._path = path
+    def __init__(self, path: Path, *, user_path: Optional[Path] = None) -> None:
+        self._base_path = path if user_path is not None else None
+        self._path = user_path or path
         self._lock = RLock()
 
     def apply(self, update: _GroupingUpdate) -> bool:
@@ -862,6 +864,10 @@ class _PluginGroupingStore:
         return mutated
 
     def _load(self) -> Dict[str, Any]:
+        if self._base_path is not None:
+            from overlay_plugin.groupings_loader import GroupingsLoader
+
+            return GroupingsLoader(self._base_path, self._path).load()
         try:
             raw_text = self._path.read_text(encoding="utf-8")
         except FileNotFoundError:
@@ -881,7 +887,28 @@ class _PluginGroupingStore:
     def _write(self, data: Mapping[str, Any]) -> None:
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
-            serialised = json.dumps(data, indent=2, ensure_ascii=False)
-            self._path.write_text(serialised + "\n", encoding="utf-8")
+            payload: Mapping[str, Any] = data
+            if self._base_path is not None:
+                from overlay_plugin.groupings_diff import diff_groupings
+
+                shipped = json.loads(self._base_path.read_text(encoding="utf-8"))
+                user_data: Dict[str, Any] = {}
+                try:
+                    raw_user = json.loads(self._path.read_text(encoding="utf-8"))
+                    if isinstance(raw_user, dict):
+                        user_data = raw_user
+                except FileNotFoundError:
+                    pass
+                diff = diff_groupings(shipped, data)
+                for key, value in user_data.items():
+                    if isinstance(key, str) and key.startswith("_"):
+                        diff[key] = value
+                payload = diff
+                tmp_path = self._path.with_suffix(self._path.suffix + ".tmp")
+                tmp_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                tmp_path.replace(self._path)
+            else:
+                serialised = json.dumps(payload, indent=2, ensure_ascii=False)
+                self._path.write_text(serialised + "\n", encoding="utf-8")
         except OSError as exc:  # pragma: no cover - filesystem issues
             raise PluginGroupingError(f"Unable to write {self._path}: {exc}") from exc

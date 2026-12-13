@@ -16,3 +16,22 @@ def test_emit_startup_override_reload_schedules_emit_signal() -> None:
     assert len(calls) == 1
     assert calls[0][0] == 0
     assert calls[0][1] is fake._emit_override_reload_signal
+
+
+def test_emit_startup_override_reload_calls_bound_signal_method() -> None:
+    calls: list[object] = []
+    sent: list[dict[str, object]] = []
+    app = object.__new__(oc.OverlayConfigApp)
+    app.after = lambda _delay, callback: calls.append(callback)
+    app._edit_controller = None
+    app._last_override_reload_ts = 0.0
+    app._user_overrides_nonce = ""
+    app._plugin_bridge = None
+    app._send_plugin_cli = lambda payload: sent.append(payload)
+
+    oc.OverlayConfigApp._emit_startup_override_reload(app)
+    callback = calls[0]
+    assert callable(callback)
+    callback()
+
+    assert sent[0]["cli"] == "controller_override_reload"

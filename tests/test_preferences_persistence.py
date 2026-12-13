@@ -43,6 +43,15 @@ def plugin_dir(tmp_path: Path) -> Path:
     return tmp_path
 
 
+@pytest.fixture(autouse=True)
+def isolate_state_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("EDMC_OVERLAY_STATE_DIR", str(tmp_path / "overlay-state"))
+
+
+def _settings_shadow_path() -> Path:
+    return prefs.resolve_state_dir() / prefs.PREFERENCES_FILE
+
+
 def test_preferences_save_persists_config_and_shadow(plugin_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     config = DummyConfig()
     monkeypatch.setattr(prefs, "EDMC_CONFIG", config)
@@ -58,7 +67,8 @@ def test_preferences_save_persists_config_and_shadow(plugin_dir: Path, monkeypat
     preferences.last_on_payload_opacity = 80
     preferences.save()
 
-    shadow = _shadow(plugin_dir / prefs.PREFERENCES_FILE)
+    shadow = _shadow(_settings_shadow_path())
+    assert not (plugin_dir / prefs.PREFERENCES_FILE).exists()
     assert shadow["status_message_gutter"] == 30
     assert shadow["title_bar_height"] == 25
     assert shadow["payload_nudge_gutter"] == 40
@@ -152,7 +162,7 @@ def test_preferences_reload_prefers_config_over_shadow_when_both_exist(
     assert reloaded.standalone_mode is True
     assert reloaded.controller_toggle_argument == "config"
     assert reloaded.scale_mode == "fill"
-    shadow = _shadow(shadow_path)
+    shadow = _shadow(_settings_shadow_path())
     assert shadow["standalone_mode"] is True
     assert shadow["controller_toggle_argument"] == "config"
     assert shadow["scale_mode"] == "fill"
@@ -189,6 +199,7 @@ def test_preferences_reload_backfills_missing_config_values_from_shadow_when_ver
     assert config.store[prefs._config_key(STANDALONE_MODE_PREF_KEY)] is True
     assert config.store[prefs._config_key("controller_toggle_argument")] == "shadowtoggle"
     assert config.store[prefs._config_key("scale_mode")] == "fill"
+    assert _settings_shadow_path().is_file()
 
 
 def test_preferences_fresh_install_defaults_match_legacy_overlay_layout(

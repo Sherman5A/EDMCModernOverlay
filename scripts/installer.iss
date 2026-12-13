@@ -14,10 +14,6 @@
   #define OutputBaseFilename "EDMCModernOverlay-setup"
 #endif
 
-#ifndef InstallVenvMode
-  #define InstallVenvMode "embedded"
-#endif
-
 [Setup]
 AppId=EDMCModernOverlay
 AppName=EDMC Modern Overlay
@@ -44,9 +40,7 @@ Name: "font"; Description: "Install Eurocaps font (you confirm you have a licens
 [Files]
 ; Plugin payload
 Source: "{#PayloadRoot}\EDMCModernOverlay\*"; DestDir: "{app}\EDMCModernOverlay"; Flags: ignoreversion recursesubdirs
-; Preserve user settings and fonts if they already exist
-Source: "{#PayloadRoot}\EDMCModernOverlay\overlay_groupings.user.json"; DestDir: "{app}\EDMCModernOverlay"; Flags: ignoreversion external skipifsourcedoesntexist
-Source: "{#PayloadRoot}\EDMCModernOverlay\overlay_settings.json"; DestDir: "{app}\EDMCModernOverlay"; Flags: ignoreversion external skipifsourcedoesntexist
+; Preserve a user-installed font if it already exists
 Source: "{#PayloadRoot}\EDMCModernOverlay\overlay_client\fonts\*"; DestDir: "{app}\EDMCModernOverlay\overlay_client\fonts"; Flags: ignoreversion recursesubdirs external skipifsourcedoesntexist
 ; Bundled assets staged to temp
 Source: "{#PayloadRoot}\tools\generate_checksums.py"; DestDir: "{tmp}\tools"; Flags: ignoreversion deleteafterinstall
@@ -58,7 +52,6 @@ Source: "{#PayloadRoot}\extras\EUROCAPS.ttf"; DestDir: "{app}\EDMCModernOverlay\
 const
   ChecksumScript = '\tools\generate_checksums.py';
   ExcludesFile = '\tools\release_excludes.json';
-  InstallVenvMode = '{#InstallVenvMode}';
   PythonManualUrl = 'https://www.python.org/downloads/windows/';
   PythonMinMajor = 3;
   PythonMinMinor = 10;
@@ -210,21 +203,6 @@ end;
 function GetPayloadManifestPath(): string;
 begin
   Result := ExpandConstant('{tmp}') + '\checksums_payload.txt';
-end;
-
-function GetVenvPython(): string;
-begin
-  Result := ExpandConstant('{app}') + '\EDMCModernOverlay\overlay_client\.venv\Scripts\python.exe';
-end;
-
-function IsEmbeddedMode(): Boolean;
-begin
-  Result := CompareText(InstallVenvMode, 'embedded') = 0;
-end;
-
-function IsBuildMode(): Boolean;
-begin
-  Result := CompareText(InstallVenvMode, 'build') = 0;
 end;
 
 function PosExLocal(const SubStr, S: string; Offset: Integer): Integer;
@@ -563,68 +541,6 @@ begin
     Result := False;
 end;
 
-function VenvMeetsRequirements(const PythonExe: string): Boolean;
-var
-  checkScript, logPath, scriptContent, logContent: string;
-  logContentAnsi: AnsiString;
-  resultCode: Integer;
-begin
-  checkScript := ExpandConstant('{tmp}') + '\venv_check.py';
-  logPath := ExpandConstant('{tmp}') + '\venv_check_output.txt';
-  scriptContent :=
-    'import sys, traceback' + #13#10 +
-    'from importlib import metadata' + #13#10 +
-    'log_path = sys.argv[1]' + #13#10 +
-    'lines = []' + #13#10 +
-    'lines.append("sys_executable=" + sys.executable)' + #13#10 +
-    'lines.append("sys_version=" + sys.version.replace("\\n", " "))' + #13#10 +
-    'ok = sys.version_info >= (3, 10)' + #13#10 +
-    'try:' + #13#10 +
-    '    ver = metadata.version("PyQt6")' + #13#10 +
-    '    lines.append("pyqt6_version=" + ver)' + #13#10 +
-    '    try:' + #13#10 +
-    '        ver_t = tuple(int(x) for x in ver.split(".")[0:2])' + #13#10 +
-    '    except Exception:' + #13#10 +
-    '        ver_t = (0, 0)' + #13#10 +
-    '    ok = ok and ver_t >= (6, 5)' + #13#10 +
-    'except Exception:' + #13#10 +
-    '    ok = False' + #13#10 +
-    '    lines.append("pyqt6_import_error=" + traceback.format_exc())' + #13#10 +
-    'with open(log_path, "w", encoding="utf-8") as fh:' + #13#10 +
-    '    fh.write("\\n".join(lines))' + #13#10 +
-    'sys.exit(0 if ok else 1)';
-
-  if not SaveStringToFile(checkScript, scriptContent, False) then
-  begin
-    MsgBox('Failed to write venv check script.', mbError, MB_OK);
-    Result := False;
-    exit;
-  end;
-
-  DeleteFile(logPath);
-  Log(Format('Checking existing venv using: %s %s %s', [PythonExe, checkScript, logPath]));
-
-  if not Exec(PythonExe, Format('"%s" "%s"', [checkScript, logPath]), '', SW_HIDE, ewWaitUntilTerminated, resultCode) then
-  begin
-    Log('Exec failed launching venv check script.');
-    MsgBox('Existing venv Python/deps check could not be launched (see log).', mbError, MB_OK);
-    Result := False;
-    exit;
-  end;
-
-  if LoadStringFromFile(logPath, logContentAnsi) then
-  begin
-    logContent := logContentAnsi;
-    Log('Existing venv check details:'#13#10 + logContent)
-  end
-  else
-    Log('Existing venv check produced no log output.');
-
-  Result := (resultCode = 0);
-  if not Result then
-    MsgBox(Format('Existing venv Python/deps check failed (code %d). See log for details.', [resultCode]), mbError, MB_OK);
-end;
-
 function GetChecksumManifest(): string;
 begin
   Result := ExpandConstant('{app}') + '\EDMCModernOverlay\checksums.txt';
@@ -632,240 +548,140 @@ end;
 
 procedure PerformPostInstallTasks;
 var
-  checksumScriptPath, manifest, appRoot, venvPython: string;
-  excludesPath, payloadManifest: string;
-  pythonCheckCmd, includeArg, pythonForChecks, systemPython: string;
-  hasExistingVenv, skipRebuild, needsRebuild, venvMatches: Boolean;
+  checksumScriptPath, manifest, appRoot, requirementsPath: string;
+  stateDir, statePath, excludesPath, payloadManifest: string;
+  pythonForChecks: string;
   response: Integer;
   metaVersion, metaUrl, metaSha, metaTargetTemplate, metaExeTemplate: string;
   pythonExe, pythonVersion, deterministicExe, deterministicTargetDir: string;
   pythonFound, foundViaPath, forceInstall: Boolean;
-  installerPath: string;
-  pathSource: string;
+  installerPath, pathSource: string;
 begin
   checksumScriptPath := GetChecksumScriptPath();
   excludesPath := GetExcludesPath();
   payloadManifest := GetPayloadManifestPath();
   manifest := GetChecksumManifest();
   appRoot := ExpandConstant('{app}');
-  venvPython := GetVenvPython();
-  includeArg := '';
+  requirementsPath := appRoot + '\EDMCModernOverlay\overlay_client\requirements\base.txt';
   pythonForChecks := 'python';
-  hasExistingVenv := FileExists(venvPython);
-  skipRebuild := False;
-  needsRebuild := False;
+  forceInstall := HasCmdLineSwitch('ForcePythonInstall');
 
-  if IsEmbeddedMode() then
+  if not ParseWindowsPythonMetadata(metaVersion, metaUrl, metaSha, metaTargetTemplate, metaExeTemplate) then
   begin
-    includeArg := ' --include-venv';
-    if not hasExistingVenv then
-    begin
-      MsgBox('Bundled virtual environment was not found. Cannot continue in embedded mode.', mbError, MB_OK);
-      exit;
-    end;
+    MsgBox('Python installer metadata could not be read from windows_python_install.toml. Cannot continue.', mbError, MB_OK);
+    exit;
+  end;
 
-    venvMatches := VenvMeetsRequirements(venvPython);
-    if venvMatches then
-    begin
-      response := MsgBox(
-        'An existing virtual environment was found and appears to meet requirements.' + #13#10 +
-        'Skip rebuilding it and reuse as-is?',
-        mbConfirmation, MB_YESNO or MB_DEFBUTTON2);
-      if response = IDYES then
-        skipRebuild := True;
-    end
-    else
-    begin
-      response := MsgBox(
-        'The bundled virtual environment appears outdated or missing dependencies.' + #13#10 +
-        'Rebuild it now using the bundled environment?',
-        mbConfirmation, MB_YESNO or MB_DEFBUTTON1);
-      if response <> IDYES then
-      begin
-        MsgBox('Installation cannot continue without a valid virtual environment.', mbError, MB_OK);
-        exit;
-      end;
-    end;
+  deterministicTargetDir := ExpandPythonTemplate(metaTargetTemplate, metaVersion);
+  deterministicExe := ExpandPythonTemplate(metaExeTemplate, metaVersion);
+  pythonFound := FindPython(pythonExe, pythonVersion, deterministicExe, foundViaPath);
 
-    pythonForChecks := venvPython;
-    pythonCheckCmd := '-c "import sys; sys.exit(0 if sys.version_info >= (3,10) else 1)"';
-    if not RunAndCheck(venvPython, pythonCheckCmd, '', 'Bundled Python 3.10+ check') then
-      exit;
-  end
-  else if IsBuildMode() then
+  if pythonFound then
   begin
-    Log(Format('Build mode selected. Existing venv: %s (exists=%s)', [venvPython, BoolToStr(hasExistingVenv, True)]));
-    forceInstall := HasCmdLineSwitch('ForcePythonInstall');
-
-    if not ParseWindowsPythonMetadata(metaVersion, metaUrl, metaSha, metaTargetTemplate, metaExeTemplate) then
-    begin
-      MsgBox('Python installer metadata could not be read from windows_python_install.toml. Cannot continue.', mbError, MB_OK);
-      exit;
-    end;
-
-    deterministicTargetDir := ExpandPythonTemplate(metaTargetTemplate, metaVersion);
-    deterministicExe := ExpandPythonTemplate(metaExeTemplate, metaVersion);
-
-    pythonFound := FindPython(pythonExe, pythonVersion, deterministicExe, foundViaPath);
-    if pythonFound then
-    begin
-      if foundViaPath then
-        pathSource := 'PATH'
-      else
-        pathSource := 'deterministic path';
-      Log(Format('Detected Python %s at %s (via %s).', [pythonVersion, pythonExe, pathSource]));
-      if CompareVersions(pythonVersion, metaVersion) < 0 then
-        Log(Format('Detected Python %s is older than pinned %s; continuing without upgrade.', [pythonVersion, metaVersion]));
-    end
+    if foundViaPath then
+      pathSource := 'PATH'
     else
-      Log('No Python 3.10+ detected on PATH or deterministic path.');
-
-    if forceInstall or (not pythonFound) then
-    begin
-      response := MsgBox(
-        'Python 3.10+ is required to set up the overlay client.' + #13#10 +
-        'Download and install Python now?' + #13#10#13#10 +
-        'Manual download: ' + PythonManualUrl,
-        mbConfirmation, MB_YESNO or MB_DEFBUTTON1);
-      if response <> IDYES then
-      begin
-        if pythonFound then
-          Log('User declined Python download; continuing with existing Python.')
-        else
-        begin
-          MsgBox('Python 3.10+ is required. Please install it from ' + PythonManualUrl + ' and re-run the installer.', mbError, MB_OK);
-          exit;
-        end;
-      end
-      else
-      begin
-        installerPath := ExtractUrlFilename(metaUrl);
-        if installerPath = '' then
-          installerPath := 'python-installer.exe';
-        installerPath := ExpandConstant('{tmp}') + '\' + installerPath;
-        if FileExists(installerPath) then
-          DeleteFile(installerPath);
-
-        Log(Format('Downloading Python installer from %s to %s', [metaUrl, installerPath]));
-        if not DownloadFileWithPowerShell(metaUrl, installerPath) then
-        begin
-          MsgBox('Failed to download the Python installer. Please install Python manually from ' + PythonManualUrl + '.', mbError, MB_OK);
-          exit;
-        end;
-
-        Log('Verifying Python installer checksum...');
-        if not VerifySha256(installerPath, metaSha) then
-        begin
-          MsgBox('Python installer checksum verification failed. Please install Python manually from ' + PythonManualUrl + '.', mbError, MB_OK);
-          exit;
-        end;
-
-        Log(Format('Installing Python to %s', [deterministicTargetDir]));
-        if not InstallPythonInstaller(installerPath, deterministicTargetDir) then
-        begin
-          MsgBox('Python installer failed. Please install Python manually from ' + PythonManualUrl + '.', mbError, MB_OK);
-          exit;
-        end;
-
-        if FileExists(installerPath) then
-          DeleteFile(installerPath);
-
-        if not GetPythonInfo(deterministicExe, pythonExe, pythonVersion) then
-        begin
-          MsgBox('Python installation did not complete successfully (python.exe not found).', mbError, MB_OK);
-          exit;
-        end;
-
-        if not IsPythonVersionAtLeast(pythonVersion, PythonMinMajor, PythonMinMinor) then
-        begin
-          MsgBox('Installed Python does not meet the 3.10+ requirement.', mbError, MB_OK);
-          exit;
-        end;
-
-        Log(Format('Installed Python %s at %s.', [pythonVersion, pythonExe]));
-        pythonFound := True;
-      end;
-    end;
-
-    if hasExistingVenv then
-    begin
-      Log('Checking existing venv for reuse...');
-      venvMatches := VenvMeetsRequirements(venvPython);
-      if venvMatches then
-      begin
-        response := MsgBox(
-          'An existing virtual environment was found and appears to meet requirements.' + #13#10 +
-          'Skip rebuilding it and reuse as-is?',
-          mbConfirmation, MB_YESNO or MB_DEFBUTTON2);
-        if response = IDYES then
-        begin
-          skipRebuild := True;
-          pythonForChecks := venvPython;
-        end;
-        Log(Format('Existing venv check passed; user chose reuse=%s', [BoolToStr(skipRebuild, True)]));
-      end;
-
-      if (not venvMatches) or (not skipRebuild) then
-      begin
-        Log('Existing venv check failed or user chose rebuild; scheduling rebuild.');
-        needsRebuild := True;
-      end;
-    end
-    else
-    begin
-      Log('No existing venv found; scheduling rebuild.');
-      needsRebuild := True;
-    end;
-
-    if needsRebuild then
-    begin
-      if not pythonFound then
-      begin
-        MsgBox('Python 3.10+ is required to rebuild the virtual environment.', mbError, MB_OK);
-        exit;
-      end;
-      systemPython := pythonExe;
-      Log('Starting venv rebuild using system Python (requires 3.10+)...');
-      pythonCheckCmd := '-c "import sys; sys.exit(0 if sys.version_info >= (3,10) else 1)"';
-      if not RunAndCheck(systemPython, pythonCheckCmd, '', 'System Python 3.10+ check') then
-        exit;
-
-      WizardForm.StatusLabel.Caption := 'Creating virtual environment...';
-      WizardForm.ProgressGauge.Max := 3;
-      WizardForm.ProgressGauge.Position := 1;
-      WizardForm.ProgressGauge.Update;
-
-      if not RunAndCheck(systemPython, Format('-m venv "%s"', [appRoot + '\EDMCModernOverlay\overlay_client\.venv']), '', 'Virtual environment creation (system Python)') then
-        exit;
-
-      if not FileExists(venvPython) then
-      begin
-        MsgBox('Virtual environment python.exe not found after creation.', mbError, MB_OK);
-        exit;
-      end;
-
-      pythonForChecks := venvPython;
-
-      WizardForm.StatusLabel.Caption := 'Installing dependencies (online)...';
-      WizardForm.ProgressGauge.Position := 2;
-      WizardForm.ProgressGauge.Update;
-
-      Log('Upgrading pip in rebuilt venv...');
-      if not RunAndCheck(venvPython, '-m pip install --upgrade pip', '', 'Dependency installation (online)') then
-        exit;
-
-      Log('Installing PyQt6>=6.5 in rebuilt venv...');
-      if not RunAndCheck(venvPython, '-m pip install PyQt6>=6.5', '', 'Dependency installation (online)') then
-        exit;
-
-      Log('Venv rebuild completed.');
-    end
-    else
-      pythonForChecks := venvPython;
+      pathSource := 'deterministic path';
+    Log(Format('Detected Python %s at %s (via %s).', [pythonVersion, pythonExe, pathSource]));
+    if CompareVersions(pythonVersion, metaVersion) < 0 then
+      Log(Format('Detected Python %s is older than pinned %s; continuing without upgrade.', [pythonVersion, metaVersion]));
   end
   else
+    Log('No Python 3.10+ detected on PATH or deterministic path.');
+
+  if forceInstall or (not pythonFound) then
   begin
-    MsgBox(Format('Unknown InstallVenvMode: %s', [InstallVenvMode]), mbError, MB_OK);
+    response := MsgBox(
+      'Python 3.10+ is required to set up the overlay client.' + #13#10 +
+      'Download and install Python now?' + #13#10#13#10 +
+      'Manual download: ' + PythonManualUrl,
+      mbConfirmation, MB_YESNO or MB_DEFBUTTON1);
+    if response <> IDYES then
+    begin
+      if pythonFound then
+        Log('User declined Python download; continuing with existing Python.')
+      else
+      begin
+        MsgBox('Python 3.10+ is required. Please install it from ' + PythonManualUrl + ' and re-run the installer.', mbError, MB_OK);
+        exit;
+      end;
+    end
+    else
+    begin
+      installerPath := ExtractUrlFilename(metaUrl);
+      if installerPath = '' then
+        installerPath := 'python-installer.exe';
+      installerPath := ExpandConstant('{tmp}') + '\' + installerPath;
+      if FileExists(installerPath) then
+        DeleteFile(installerPath);
+
+      Log(Format('Downloading Python installer from %s to %s', [metaUrl, installerPath]));
+      if not DownloadFileWithPowerShell(metaUrl, installerPath) then
+      begin
+        MsgBox('Failed to download the Python installer. Please install Python manually from ' + PythonManualUrl + '.', mbError, MB_OK);
+        exit;
+      end;
+
+      Log('Verifying Python installer checksum...');
+      if not VerifySha256(installerPath, metaSha) then
+      begin
+        MsgBox('Python installer checksum verification failed. Please install Python manually from ' + PythonManualUrl + '.', mbError, MB_OK);
+        exit;
+      end;
+
+      Log(Format('Installing Python to %s', [deterministicTargetDir]));
+      if not InstallPythonInstaller(installerPath, deterministicTargetDir) then
+      begin
+        MsgBox('Python installer failed. Please install Python manually from ' + PythonManualUrl + '.', mbError, MB_OK);
+        exit;
+      end;
+
+      if FileExists(installerPath) then
+        DeleteFile(installerPath);
+
+      if not GetPythonInfo(deterministicExe, pythonExe, pythonVersion) then
+      begin
+        MsgBox('Python installation did not complete successfully (python.exe not found).', mbError, MB_OK);
+        exit;
+      end;
+      if not IsPythonVersionAtLeast(pythonVersion, PythonMinMajor, PythonMinMinor) then
+      begin
+        MsgBox('Installed Python does not meet the 3.10+ requirement.', mbError, MB_OK);
+        exit;
+      end;
+
+      Log(Format('Installed Python %s at %s.', [pythonVersion, pythonExe]));
+      pythonFound := True;
+    end;
+  end;
+
+  if not pythonFound then
+  begin
+    MsgBox('A usable Python 3.10+ interpreter was not found.', mbError, MB_OK);
+    exit;
+  end;
+
+  pythonForChecks := pythonExe;
+  if not RunAndCheck(pythonExe, '-c "import sys; sys.exit(0 if sys.version_info >= (3,10) else 1)"', '', 'System Python 3.10+ check') then
+    exit;
+
+  WizardForm.StatusLabel.Caption := 'Installing overlay dependencies...';
+  WizardForm.ProgressGauge.Max := 2;
+  WizardForm.ProgressGauge.Position := 1;
+  WizardForm.ProgressGauge.Update;
+  if not RunAndCheck(pythonExe, Format('-m pip install --user -r "%s"', [requirementsPath]), '', 'PyQt6 dependency installation') then
+    exit;
+
+  stateDir := ExpandConstant('{localappdata}') + '\EDMarketConnector\EDMCModernOverlay';
+  if not ForceDirectories(stateDir) then
+  begin
+    MsgBox('Could not create the per-user Modern Overlay state directory.', mbError, MB_OK);
+    exit;
+  end;
+  statePath := stateDir + '\overlay_python.txt';
+  if not SaveStringToFile(statePath, pythonExe, False) then
+  begin
+    MsgBox('Could not save the selected system Python path.', mbError, MB_OK);
     exit;
   end;
 
@@ -875,7 +691,7 @@ begin
       exit;
   end;
 
-  if not RunAndCheck(pythonForChecks, Format('"%s" --verify --root "%s" --manifest "%s" --excludes "%s"%s', [checksumScriptPath, appRoot, manifest, excludesPath, includeArg]), '', 'Checksum validation') then
+  if not RunAndCheck(pythonForChecks, Format('"%s" --verify --root "%s" --manifest "%s" --excludes "%s"', [checksumScriptPath, appRoot, manifest, excludesPath]), '', 'Checksum validation') then
     exit;
 end;
 

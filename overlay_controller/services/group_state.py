@@ -13,6 +13,7 @@ from overlay_plugin.groupings_diff import diff_groupings, is_empty_diff
 from overlay_plugin.overlay_api import PluginGroupingError, _normalise_background_color, _normalise_border_width
 from overlay_plugin.groupings_loader import GroupingsLoader
 from overlay_plugin.profile_state import OverlayProfileStore
+from overlay_client.logging_utils import resolve_state_dir
 
 ABS_BASE_WIDTH = 1280.0
 ABS_BASE_HEIGHT = 960.0
@@ -51,11 +52,12 @@ class GroupStateService:
     ) -> None:
         self._root = root or Path(__file__).resolve().parents[2]
         self._shipped_path = shipped_path or (self._root / "overlay_groupings.json")
-        default_user_path: Path = self._root / "overlay_groupings.user.json"
+        state_dir = resolve_state_dir()
+        default_user_path = state_dir / "overlay_groupings.user.json"
         self._user_path = user_groupings_path or Path(
             os.environ.get("MODERN_OVERLAY_USER_GROUPINGS_PATH", default_user_path)
         )
-        self._cache_path = cache_path or (self._root / "overlay_group_cache.json")
+        self._cache_path = cache_path or (state_dir / "overlay_group_cache.json")
         self._loader = loader or GroupingsLoader(self._shipped_path, self._user_path)
         self._profile_store = OverlayProfileStore(user_path=self._user_path)
         self._groupings_data: Dict[str, object] = {}
@@ -110,7 +112,6 @@ class GroupStateService:
 
         options: list[str] = []
         self._idprefix_entries.clear()
-        cache_groups = self._groupings_cache.get("groups") if isinstance(self._groupings_cache, dict) else {}
 
         for plugin_name, entry in sorted(self._groupings_data.items(), key=lambda item: item[0].casefold()):
             groups = entry.get("idPrefixGroups") if isinstance(entry, dict) else None
@@ -131,11 +132,7 @@ class GroupStateService:
             first_parts = {_prefix(lbl) for lbl in labels}
             show_plugin_collection = len(first_parts) > 1
             plugin_token = _norm_token(plugin_name)
-            plugin_cache = cache_groups.get(plugin_name) if isinstance(cache_groups, dict) else {}
             for label in labels:
-                has_cache = isinstance(plugin_cache, dict) and isinstance(plugin_cache.get(label), dict)
-                if not has_cache:
-                    continue
                 label_token = _norm_token(label)
                 label_has_plugin_prefix = bool(plugin_token and label_token.startswith(plugin_token))
                 show_plugin_label = show_plugin_collection and not label_has_plugin_prefix

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import load
 
 
@@ -147,6 +149,128 @@ def test_start_stop_drains_tracked_resources(monkeypatch, tmp_path):
     assert not runtime._tracked_handles
     assert not runtime._config_timers
     assert not runtime._version_notice_timers
+
+
+def test_port_file_is_written_to_user_state_directory(monkeypatch, tmp_path):
+    state_home = tmp_path / "xdg-state"
+    monkeypatch.setenv("XDG_STATE_HOME", str(state_home))
+    monkeypatch.delenv("EDMC_OVERLAY_STATE_DIR", raising=False)
+    monkeypatch.delenv("EDMC_OVERLAY_PORT_FILE", raising=False)
+    plugin_dir = tmp_path / "readonly-plugin"
+    plugin_dir.mkdir()
+    legacy_groupings = plugin_dir / "overlay_groupings.user.json"
+    legacy_groupings.write_text('{"legacy": true}', encoding="utf-8")
+    legacy_debug = plugin_dir / "debug.json"
+    legacy_debug.write_text('{"legacy_debug": true}', encoding="utf-8")
+    legacy_dev_settings = plugin_dir / "dev_settings.json"
+    legacy_dev_settings.write_text('{"legacy_dev": true}', encoding="utf-8")
+    runtime = _make_runtime(monkeypatch, plugin_dir)
+    runtime._preferences.dev_mode = False
+
+    runtime._write_port_file()
+    overlay_env = runtime._build_overlay_environment()
+
+    port_file = state_home / "EDMarketConnector" / "EDMCModernOverlay" / "port.json"
+    assert json.loads(port_file.read_text(encoding="utf-8"))["port"] == runtime.broadcaster.port
+    assert overlay_env["EDMC_OVERLAY_STATE_DIR"] == str(port_file.parent)
+    assert overlay_env["EDMC_OVERLAY_PORT_FILE"] == str(port_file)
+    assert overlay_env["MODERN_OVERLAY_USER_GROUPINGS_PATH"] == str(
+        port_file.parent / "overlay_groupings.user.json"
+    )
+    assert runtime._groupings_user_path == port_file.parent / "overlay_groupings.user.json"
+    assert json.loads(runtime._groupings_user_path.read_text(encoding="utf-8"))["legacy"] is True
+    assert runtime._payload_filter_path == port_file.parent / "debug.json"
+    assert runtime._payload_filter_path.read_text(encoding="utf-8") == legacy_debug.read_text(encoding="utf-8")
+    assert runtime._dev_settings_path == port_file.parent / "dev_settings.json"
+    assert runtime._dev_settings_path.read_text(encoding="utf-8") == legacy_dev_settings.read_text(encoding="utf-8")
+    assert runtime._resolve_payload_logs_dir() == (
+        state_home / "EDMarketConnector" / "logs" / "EDMCModernOverlay"
+    )
+    assert runtime._controller_pid_path == port_file.parent / "overlay_controller.pid"
+    assert not (plugin_dir / "port.json").exists()
+
+
+def test_labwc_session_is_detected_as_labwc(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "labwc:wlroots")
+    runtime = _make_runtime(monkeypatch, tmp_path)
+
+    assert runtime._detect_wayland_compositor() == "labwc"
+
+
+def test_force_xwayland_overrides_inherited_qt_platform(monkeypatch, tmp_path):
+    runtime = _make_runtime(monkeypatch, tmp_path)
+    runtime._preferences.force_xwayland = True
+    runtime._preferences.dev_mode = False
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "labwc:wlroots")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "wayland")
+
+    overlay_env = runtime._build_overlay_environment()
+
+    assert overlay_env["EDMC_OVERLAY_COMPOSITOR"] == "labwc"
+    assert overlay_env["EDMC_OVERLAY_FORCE_XWAYLAND"] == "1"
+    assert overlay_env["QT_QPA_PLATFORM"] == "xcb"
+
+
+def test_overlay_python_uses_system_python_not_plugin_venv(monkeypatch, tmp_path):
+    runtime = _make_runtime(monkeypatch, tmp_path)
+    monkeypatch.setattr(load.sys, "platform", "linux")
+    monkeypatch.setattr(load.shutil, "which", lambda name: "/usr/bin/python3" if name == "python3" else None)
+
+    assert runtime._locate_overlay_python() == ["/usr/bin/python3"]
+
+
+def test_overlay_python_uses_installer_selected_interpreter_on_windows(monkeypatch, tmp_path):
+    state_dir = tmp_path / "state"
+    monkeypatch.setenv("EDMC_OVERLAY_STATE_DIR", str(state_dir))
+    runtime = _make_runtime(monkeypatch, tmp_path)
+    selected_python = tmp_path / "system-python.exe"
+    selected_python.write_text("", encoding="utf-8")
+    (state_dir / "overlay_python.txt").write_text(str(selected_python), encoding="utf-8-sig")
+    monkeypatch.setattr(load.sys, "platform", "win32")
+
+    assert runtime._locate_overlay_python() == [str(selected_python)]
+
+
+def test_send_test_overlay_emits_asset_payloads(monkeypatch, tmp_path):
+    runtime = _make_runtime(monkeypatch, tmp_path)
+    runtime._running = True
+    asset_path = runtime.plugin_dir / "assets" / "ed-logo-test.log"
+    asset_path.parent.mkdir(parents=True)
+    asset_path.write_text(
+        "\n".join(
+            (
+                '{"type":"message","id":"logo-label","text":"EDMC Modern Overlay","x":20,"y":30}',
+                '{"type":"shape","shape":"vect","id":"logo-mark","vector":[{"x":1,"y":2},{"x":3,"y":4}]}',
+            )
+        ),
+        encoding="utf-8",
+    )
+    sent = []
+
+    class _FakeOverlay:
+        def send_message(self, *args, **kwargs):
+            sent.append(("message", args, kwargs))
+
+        def send_raw(self, payload):
+            sent.append(("raw", payload))
+
+    overlay = _FakeOverlay()
+    monkeypatch.setattr(runtime, "_legacy_overlay", lambda: overlay)
+
+    runtime.send_test_overlay()
+
+    assert len(sent) == 3
+    assert sent[0][0] == "message"
+    assert sent[1] == ("raw", {
+        "id": "logo-mark",
+        "shape": "vect",
+        "color": "white",
+        "ttl": load.TEST_OVERLAY_TTL_SECONDS,
+        "vector": [{"x": 1, "y": 2}, {"x": 3, "y": 4}],
+    })
+    assert sent[2][0] == "message"
 
 
 def test_repeated_start_stop_is_idempotent(monkeypatch, tmp_path):

@@ -39,7 +39,7 @@ Write-Host "Repo root: $repoRoot"
 $env:MODERN_OVERLAY_INSTALLER_IMPORT = '1'
 $env:MODERN_OVERLAY_INSTALLER_SKIP_PIP = '1'
 
-Describe 'Create-VenvAndInstall' {
+Describe 'Install-Dependencies' {
     BeforeAll {
         $env:MODERN_OVERLAY_INSTALLER_IMPORT = '1'
         $env:MODERN_OVERLAY_INSTALLER_SKIP_PIP = '1'
@@ -75,43 +75,47 @@ Describe 'Create-VenvAndInstall' {
         $env:MODERN_OVERLAY_INSTALLER_SKIP_PIP = '1'
     }
 
-    It 'keeps existing venv when user declines rebuild' {
+    It 'installs dependencies into system Python and records its path outside the plugin' {
         $target = Join-Path $TestDrive 'plugin'
-        $venvPath = Join-Path $target 'overlay_client\.venv'
-        $scriptsDir = Join-Path $venvPath 'Scripts'
-        New-Item -ItemType Directory -Path (Join-Path $target 'overlay_client\requirements') -Force | Out-Null
-        New-Item -ItemType File -Path (Join-Path $target 'overlay_client\requirements\base.txt') -Force | Out-Null
-        New-Item -ItemType Directory -Path $scriptsDir -Force | Out-Null
-        New-Item -ItemType File -Path (Join-Path $scriptsDir 'python.exe') -Force | Out-Null
+        $requirements = Join-Path $target 'overlay_client\requirements\base.txt'
+        $stateRoot = Join-Path $TestDrive 'localappdata'
+        New-Item -ItemType Directory -Path (Split-Path -Parent $requirements) -Force | Out-Null
+        New-Item -ItemType File -Path $requirements -Force | Out-Null
+        $env:LOCALAPPDATA = $stateRoot
+        $env:MODERN_OVERLAY_INSTALLER_SKIP_PIP = '0'
 
-        Mock -CommandName 'Prompt-YesNo' { $false }
-        Mock -CommandName 'Invoke-Python' {}
-        Mock -CommandName 'Write-Info' {}
+        Mock -CommandName 'Get-PythonExecutable' { 'C:\Python\python.exe' }
+        Mock -CommandName 'Invoke-Python' { $global:LASTEXITCODE = 0 }
 
-        Create-VenvAndInstall -TargetDir $target
+        Install-Dependencies -TargetDir $target
 
-        Test-Path $venvPath | Should -BeTrue
-        Should -Invoke 'Prompt-YesNo' -Exactly 1
-        Should -Not -Invoke 'Invoke-Python'
+        Should -Invoke 'Invoke-Python' -Exactly 1 -ParameterFilter {
+            $Arguments -contains '-m' -and $Arguments -contains 'pip' -and
+            $Arguments -contains '--user' -and $Arguments -contains $requirements
+        }
+        $pythonPathFile = Join-Path $stateRoot 'EDMarketConnector\EDMCModernOverlay\overlay_python.txt'
+        (Get-Content -LiteralPath $pythonPathFile -Raw) | Should -Be 'C:\Python\python.exe'
+        Test-Path (Join-Path $target 'overlay_client\.venv') | Should -BeFalse
     }
 
-    It 'creates venv when missing' {
-        $target = Join-Path $TestDrive 'plugin2'
-        $venvPath = Join-Path $target 'overlay_client\.venv'
-        $scriptsDir = Join-Path $venvPath 'Scripts'
-        New-Item -ItemType Directory -Path (Join-Path $target 'overlay_client\requirements') -Force | Out-Null
-        New-Item -ItemType File -Path (Join-Path $target 'overlay_client\requirements\base.txt') -Force | Out-Null
+    It 'migrates legacy groupings into user state during updates' {
+        $parent = Join-Path $TestDrive 'plugins'
+        $dest = Join-Path $parent 'EDMCModernOverlay'
+        $source = Join-Path $TestDrive 'payload\EDMCModernOverlay'
+        $stateRoot = Join-Path $TestDrive 'localappdata'
+        $legacyGroupings = Join-Path $dest 'overlay_groupings.user.json'
+        $stateGroupings = Join-Path $stateRoot 'EDMarketConnector\EDMCModernOverlay\overlay_groupings.user.json'
+        New-Item -ItemType Directory -Path $dest -Force | Out-Null
+        New-Item -ItemType Directory -Path $source -Force | Out-Null
+        New-Item -ItemType File -Path (Join-Path $source 'load.py') -Force | Out-Null
+        Set-Content -LiteralPath $legacyGroupings -Value '{"groups":[]}' -Encoding UTF8
+        $env:LOCALAPPDATA = $stateRoot
+        $env:EDMC_OVERLAY_STATE_DIR = $stateRoot
+        Mock -CommandName 'Verify-Checksums' {}
 
-        Mock -CommandName 'Prompt-YesNo' { $false }
-        Mock -CommandName 'Write-Info' {}
-        Mock -CommandName 'Invoke-Python' {
-            New-Item -ItemType Directory -Path $scriptsDir -Force | Out-Null
-            New-Item -ItemType File -Path (Join-Path $scriptsDir 'python.exe') -Force | Out-Null
-        }
+        Update-ExistingInstall -SourceDir $source -DestDir $dest
 
-        Create-VenvAndInstall -TargetDir $target
-
-        Test-Path (Join-Path $scriptsDir 'python.exe') | Should -BeTrue
-        Should -Invoke 'Invoke-Python' -Exactly 1 -ParameterFilter { $Arguments -contains $venvPath }
+        Get-Content -LiteralPath $stateGroupings -Raw | Should -Match '"groups"'
+        Test-Path $legacyGroupings | Should -BeFalse
     }
 }

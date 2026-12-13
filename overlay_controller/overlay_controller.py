@@ -33,7 +33,7 @@ _CONTROLLER_LOGGER: Optional[logging.Logger] = None
 
 from overlay_client.controller_mode import ControllerModeProfile, ModeProfile  # noqa: F401
 from overlay_client.debug_config import DEBUG_CONFIG_ENABLED
-from overlay_client.logging_utils import build_rotating_file_handler, resolve_log_level, resolve_logs_dir
+from overlay_client.logging_utils import build_rotating_file_handler, resolve_log_level, resolve_logs_dir, resolve_state_dir
 from overlay_client.window_tracking import create_elite_window_tracker
 try:  # When run as a package (`python -m overlay_controller.overlay_controller`)
     import overlay_controller.profile_ui as profile_ui_helpers
@@ -320,7 +320,7 @@ class OverlayConfigApp(tk.Tk):
         if self.background_widget is not None:
             self.background_widget.bind("<Configure>", self._schedule_group_controls_alignment, add="+")
         self.after(0, self._align_group_controls_to_pick_button)
-        self._binding_config = BindingConfig.load()
+        self._binding_config = BindingConfig.load(path=self._app_context.state_dir / "keybindings.json")
         self._binding_manager = BindingManager(self, self._binding_config)
         if self.idprefix_widget is not None:
             try:
@@ -937,7 +937,6 @@ class OverlayConfigApp(tk.Tk):
         self._groupings_data = payload if isinstance(payload, dict) else {}
         options: list[str] = []
         self._idprefix_entries.clear()
-        cache_groups = self._groupings_cache.get("groups") if isinstance(self._groupings_cache, dict) else {}
         if isinstance(self._groupings_data, dict):
             for plugin_name, entry in sorted(self._groupings_data.items(), key=lambda item: item[0].casefold()):
                 if not _include_dropdown_plugin(plugin_name):
@@ -960,11 +959,7 @@ class OverlayConfigApp(tk.Tk):
                 first_parts = {_prefix(lbl) for lbl in labels}
                 show_plugin_collection = len(first_parts) > 1
                 plugin_token = _norm_token(plugin_name)
-                plugin_cache = cache_groups.get(plugin_name) if isinstance(cache_groups, dict) else {}
                 for label in labels:
-                    has_cache = isinstance(plugin_cache, dict) and isinstance(plugin_cache.get(label), dict)
-                    if not has_cache:
-                        continue
                     label_token = _norm_token(label)
                     label_has_plugin_prefix = bool(plugin_token and label_token.startswith(plugin_token))
                     show_plugin_label = show_plugin_collection and not label_has_plugin_prefix
@@ -1452,7 +1447,6 @@ class OverlayConfigApp(tk.Tk):
 
         return _strip_timestamps(new_cache) != _strip_timestamps(old_cache)
 
-    @staticmethod
     def _emit_override_reload_signal(self) -> None:
         controller = getattr(self, "_edit_controller", None)
         if controller is not None:
@@ -3204,7 +3198,8 @@ def launch() -> None:
             _ENV_LOG_LEVEL_VALUE,
             _ENV_LOG_LEVEL_NAME or "unknown",
         )
-    pid_path = root_path / "overlay_controller.pid"
+    state_dir = resolve_state_dir()
+    pid_path = state_dir / "overlay_controller.pid"
     try:
         pid_path.write_text(str(os.getpid()), encoding="utf-8")
     except Exception:

@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Dict, Iterable, List, Optional, Tuple
 
+from overlay_client.logging_utils import resolve_state_dir
+
 if TYPE_CHECKING:
     import tkinter as tk
 
@@ -70,8 +72,16 @@ class BindingConfig:
     def load(cls, path: Optional[Path] = None) -> "BindingConfig":
         """Load config from disk, creating the default file if missing."""
 
-        path = path or DEFAULT_CONFIG_PATH
+        if path is None:
+            path = resolve_state_dir() / "keybindings.json"
+            if not path.exists() and DEFAULT_CONFIG_PATH.is_file():
+                try:
+                    path.write_bytes(DEFAULT_CONFIG_PATH.read_bytes())
+                except OSError as exc:
+                    LOGGER.warning("Unable to migrate control bindings from %s: %s", DEFAULT_CONFIG_PATH, exc)
+                    path = DEFAULT_CONFIG_PATH
         if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(DEFAULT_CONFIG, indent=2))
 
         payload = json.loads(path.read_text())

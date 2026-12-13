@@ -43,12 +43,12 @@ It also provides:
 - Install dev dependencies first (includes `semantic-version`):
 - `python -m pip install -r requirements/dev.txt`
 - Run harness tests only:
-- `overlay_client/.venv/bin/python -m pytest -m harness -q`
+- `.venv/bin/python -m pytest -m harness -q`
 - Run chat-command replay test only:
-- `overlay_client/.venv/bin/python -m pytest tests/test_harness_chat_commands.py -q`
+- `.venv/bin/python -m pytest tests/test_harness_chat_commands.py -q`
 - Run startup/adapter smoke tests only:
-- `overlay_client/.venv/bin/python -m pytest tests/test_harness_integration.py -q`
+- `.venv/bin/python -m pytest tests/test_harness_integration.py -q`
 - Run dashboard/profile harness tests only:
-- `overlay_client/.venv/bin/python -m pytest tests/test_harness_dashboard_profiles.py -q`
+- `.venv/bin/python -m pytest tests/test_harness_dashboard_profiles.py -q`
 
 Harness tests are part of default `make check`.

@@ -45,8 +45,7 @@
       "packages": {
         "core": [
           "python3",
-          "python3-venv",
-          "python3-pip",
+          "python3-pyqt6",
           "rsync",
           "curl",
           "wmctrl"
@@ -56,7 +55,8 @@
           "libxkbcommon-x11-0"
         ],
         "wayland": [
-          "x11-utils"
+          "x11-utils",
+          "python3-pydbus"
         ],
         "flatpak": []
       }
@@ -88,8 +88,7 @@
       "packages": {
         "core": [
           "python3",
-          "python3-pip",
-          "python3-virtualenv",
+          "python3-pyqt6",
           "rsync",
           "curl",
           "wmctrl"
@@ -101,7 +100,8 @@
         ],
         "wayland": [
           "xwininfo",
-          "xprop"
+          "xprop",
+          "python3-pydbus"
         ],
         "flatpak": [
           "flatpak-spawn"
@@ -127,8 +127,7 @@
       "packages": {
         "core": [
           "python3",
-          "python3-pip",
-          "python3-virtualenv",
+          "python3-pyqt6",
           "rsync",
           "curl",
           "wmctrl"
@@ -141,9 +140,7 @@
         "wayland": [
           "xwininfo",
           "xprop",
-          "plasma-wayland-protocols",
-          "wayland-devel",
-          "python3.<minor>-devel"
+          "python3-pydbus"
         ],
         "flatpak": [
           "flatpak-spawn"
@@ -175,8 +172,7 @@
       "packages": {
         "core": [
           "python3",
-          "python3-pip",
-          "python3-virtualenv",
+          "python3-pyqt6",
           "rsync",
           "curl",
           "wmctrl"
@@ -187,7 +183,8 @@
         ],
         "wayland": [
           "xprop",
-          "xwininfo"
+          "xwininfo",
+          "python3-pydbus"
         ],
         "flatpak": []
       }
@@ -217,7 +214,7 @@
       "packages": {
         "core": [
           "python",
-          "python-pip",
+          "python-pyqt6",
           "rsync",
           "curl",
           "wmctrl"
@@ -229,7 +226,8 @@
         ],
         "wayland": [
           "xorg-xprop",
-          "xorg-xwininfo"
+          "xorg-xwininfo",
+          "python-pydbus"
         ]
       }
     }
@@ -280,7 +278,7 @@
     },
     {
       "id": "wlroots",
-      "label": "wlroots (Sway/Wayfire/Hyprland)",
+      "label": "wlroots (Sway/Wayfire/Hyprland/labwc)",
       "match": {
         "session_types": [
           "wayland"
@@ -289,15 +287,16 @@
           "sway",
           "wayfire",
           "hyprland",
-          "wlroots"
+          "wlroots",
+          "labwc"
         ],
         "requires_force_xwayland": false
       },
       "env_overrides": {},
       "notes": [
-        "No Qt scaling override by default; ensure pywayland and compositor CLIs (swaymsg/hyprctl) are installed for follow mode."
+        "Use native Wayland mode (force_xwayland=false) for layer-shell; ensure pywayland and compositor CLIs (swaymsg/hyprctl) are installed where supported for follow mode."
       ],
-      "provenance": "Detected wlroots-based compositor on Wayland."
+      "provenance": "Detected wlroots-based compositor (including labwc) on Wayland."
     }
   ]
 }

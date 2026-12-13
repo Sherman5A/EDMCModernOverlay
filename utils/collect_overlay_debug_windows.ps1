@@ -251,6 +251,11 @@ $settingsPath = Join-Path $rootDir "overlay_settings.json"
 $portPath = Join-Path $rootDir "port.json"
 $envOverridesPath = Join-Path $overlayClientDir "env_overrides.json"
 $homeDir = $env:USERPROFILE
+$stateDir = $env:EDMC_OVERLAY_STATE_DIR
+if (-not $stateDir -and $env:LOCALAPPDATA) {
+    $stateDir = Join-Path $env:LOCALAPPDATA "EDMarketConnector\EDMCModernOverlay"
+}
+$pythonPathFile = if ($stateDir) { Join-Path $stateDir "overlay_python.txt" } else { $null }
 
 function Print-Header {
     param([string]$Title)
@@ -267,9 +272,12 @@ function Abbrev-Path {
 }
 
 function Get-PythonCommand {
-    param([string]$VenvPython)
-    if ($VenvPython -and (Test-Path -LiteralPath $VenvPython -PathType Leaf)) {
-        return @{ Command = $VenvPython; Args = @(); Display = (Abbrev-Path $VenvPython) }
+    $configuredPython = $env:EDMC_OVERLAY_PYTHON
+    if (-not $configuredPython -and $pythonPathFile -and (Test-Path -LiteralPath $pythonPathFile -PathType Leaf)) {
+        $configuredPython = (Get-Content -LiteralPath $pythonPathFile -Raw).Trim()
+    }
+    if ($configuredPython -and (Test-Path -LiteralPath $configuredPython -PathType Leaf)) {
+        return @{ Command = $configuredPython; Args = @(); Display = (Abbrev-Path $configuredPython) }
     }
     $pythonCmd = Get-Command python -ErrorAction SilentlyContinue
     if ($pythonCmd) {
@@ -282,8 +290,7 @@ function Get-PythonCommand {
     return $null
 }
 
-$venvPythonPath = Join-Path $overlayClientDir ".venv\Scripts\python.exe"
-$script:PythonCommand = Get-PythonCommand -VenvPython $venvPythonPath
+$script:PythonCommand = Get-PythonCommand
 function Print-SystemInfo {
     Print-Header "System Information"
     $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction SilentlyContinue
@@ -425,175 +432,27 @@ function Print-MonitorInfo {
         Write-Output "No monitor enumeration available."
     }
 }
-function Check-Virtualenv {
-    Print-Header "Overlay Client Virtualenv"
-    $venvDir = Join-Path $overlayClientDir ".venv"
-    $venvPython = Join-Path $venvDir "Scripts\python.exe"
-    $venvPip = Join-Path $venvDir "Scripts\pip.exe"
-    $requirementsFile = Join-Path $overlayClientDir "requirements.txt"
-    $baseRequirementsFile = Join-Path $overlayClientDir "requirements\base.txt"
-
-    if (Test-Path -LiteralPath $venvDir -PathType Container) {
-        Write-Output (".venv: {0}" -f (Abbrev-Path $venvDir))
-    } else {
-        Write-Output ".venv: <missing>"
-    }
-
-    if (Test-Path -LiteralPath $venvPython -PathType Leaf) {
-        Write-Output ("python: {0}" -f (Abbrev-Path $venvPython))
-        $version = & $venvPython -V 2>&1
-        Write-Output ("python version: {0}" -f ($version -join " "))
-    } else {
-        Write-Output "python: <missing>"
-    }
-
-    if (Test-Path -LiteralPath $venvPip -PathType Leaf) {
-        $pipVersion = & $venvPip --version 2>&1
-        if ($homeDir) {
-            $pipVersion = $pipVersion -replace [regex]::Escape($homeDir), "~"
-        }
-        Write-Output ("pip: {0}" -f ($pipVersion -join " "))
-    } else {
-        Write-Output "pip: <missing>"
-    }
-
-    if (Test-Path -LiteralPath $requirementsFile -PathType Leaf) {
-        Write-Output ("requirements.txt: {0}" -f (Abbrev-Path $requirementsFile))
-    } else {
-        Write-Output "requirements.txt: <missing>"
-    }
-
-    if (Test-Path -LiteralPath $baseRequirementsFile -PathType Leaf) {
-        Write-Output ("requirements/base.txt: {0}" -f (Abbrev-Path $baseRequirementsFile))
-    } else {
-        Write-Output "requirements/base.txt: <missing>"
-    }
-
-    $requirementsCheck = $null
-    if (Test-Path -LiteralPath $requirementsFile -PathType Leaf) {
-        $requirementsCheck = $requirementsFile
-    } elseif (Test-Path -LiteralPath $baseRequirementsFile -PathType Leaf) {
-        $requirementsCheck = $baseRequirementsFile
-    }
-
-    if ((Test-Path -LiteralPath $venvPython -PathType Leaf) -and $requirementsCheck) {
-        $pyScript = @"
-import sys
-from pathlib import Path
-try:
-    import importlib.metadata as metadata
-except ImportError:
-    import importlib_metadata as metadata
-
-try:
-    from packaging.requirements import Requirement
-except Exception:
-    Requirement = None
-
-req_path = Path(sys.argv[1])
-missing = []
-evaluated = 0
-lines = req_path.read_text(encoding="utf-8").splitlines()
-
-for raw_line in lines:
-    line = raw_line.strip()
-    if not line or line.startswith("#"):
-        continue
-    candidate = line
-    if Requirement is not None:
-        try:
-            req = Requirement(candidate)
-        except Exception:
-            req = None
-        if req is not None:
-            if req.marker and not req.marker.evaluate():
-                continue
-            candidate = req.name
-    else:
-        candidate = candidate.split("#", 1)[0].strip()
-        for sep in ("[", ";", "<", ">", "=", "!", "~", " ", "\t"):
-            idx = candidate.find(sep)
-            if idx != -1:
-                candidate = candidate[:idx]
-                break
-    name = candidate.strip()
-    if not name:
-        continue
-    evaluated += 1
-    try:
-        metadata.version(name)
-    except metadata.PackageNotFoundError:
-        missing.append(name)
-
-if not evaluated:
-    print("no installable requirements listed")
-elif missing:
-    print("missing packages: " + ", ".join(sorted(set(missing))))
-    sys.exit(1)
-else:
-    print("requirements satisfied")
-"@
-        $checkOutput = $pyScript | & $venvPython - $requirementsCheck 2>&1
-        $status = $LASTEXITCODE
-        if ($checkOutput) {
-            foreach ($line in $checkOutput) {
-                Write-Output "  $line"
-            }
-        }
-        if ($status -ne 0) {
-            Write-Output ("  requirements status: pip check failed (exit {0})" -f $status)
-        } elseif (-not $checkOutput) {
-            Write-Output "  requirements status: ok"
-        }
-    }
-}
 function Check-PythonModules {
-    Print-Header "Python Module Checks"
-    $modules = @("PyQt6")
-    $interpreters = @()
-
-    if (Test-Path -LiteralPath $venvPythonPath -PathType Leaf) {
-        $interpreters += @{ Command = $venvPythonPath; Args = @(); Display = (Abbrev-Path $venvPythonPath) }
-    }
-    $pythonCmd = Get-Command python -ErrorAction SilentlyContinue
-    if ($pythonCmd) {
-        $interpreters += @{ Command = $pythonCmd.Source; Args = @(); Display = (Abbrev-Path $pythonCmd.Source) }
-    }
-    $pyCmd = Get-Command py -ErrorAction SilentlyContinue
-    if ($pyCmd) {
-        $interpreters += @{ Command = $pyCmd.Source; Args = @("-3"); Display = "py -3" }
+    Print-Header "System Python Module Checks"
+    if (-not $script:PythonCommand) {
+        Write-Output "System Python: <not found>"
+        return
     }
 
-    if ($interpreters.Count -eq 0) {
-        $interpreters += @{ Command = "python"; Args = @(); Display = "python" }
+    $interpreter = $script:PythonCommand.Command
+    $cmdArgs = @()
+    if ($script:PythonCommand.Args) {
+        $cmdArgs += $script:PythonCommand.Args
     }
-
-    foreach ($module in $modules) {
-        Write-Output ("{0}:" -f $module)
-        $found = $false
-        foreach ($interpreter in $interpreters) {
-            $cmdArgs = @()
-            if ($interpreter.Args) {
-                $cmdArgs += $interpreter.Args
-            }
-            $cmdArgs += @("-c", "import $module")
-            $output = & $interpreter.Command @cmdArgs 2>&1
-            $status = $LASTEXITCODE
-            if ($status -eq 0) {
-                Write-Output ("  {0}: available" -f $interpreter.Display)
-                $found = $true
-                break
-            }
-            $summary = "import_failed"
-            if ($output -match "ModuleNotFoundError") {
-                $summary = "missing module"
-            } elseif ($output -match "ImportError") {
-                $summary = "import error"
-            }
-            Write-Output ("  {0}: {1}" -f $interpreter.Display, $summary)
-        }
-        if (-not $found) {
-            Write-Output "  (module unavailable in checked interpreters)"
+    Write-Output ("System Python: {0}" -f $script:PythonCommand.Display)
+    $version = & $interpreter @cmdArgs -V 2>&1
+    Write-Output ("  {0}" -f ($version -join " "))
+    foreach ($module in @("PyQt6")) {
+        $output = & $interpreter @cmdArgs -c "import $module" 2>&1
+        if ($LASTEXITCODE -eq 0) {
+            Write-Output ("{0}: available" -f $module)
+        } else {
+            Write-Output ("{0}: unavailable" -f $module)
         }
     }
 }
@@ -1093,7 +952,6 @@ Print-Environment
 Print-CommandAvailability
 Print-MonitorInfo
 Check-RequiredPackages
-Check-Virtualenv
 Check-PythonModules
 Print-WaylandHelpers
 Print-DebugOverlaySnapshot
