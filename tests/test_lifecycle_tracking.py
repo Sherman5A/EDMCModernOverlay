@@ -221,6 +221,21 @@ def test_overlay_python_uses_system_python_not_plugin_venv(monkeypatch, tmp_path
     assert runtime._locate_overlay_python() == ["/usr/bin/python3"]
 
 
+def test_overlay_python_discovers_package_wrapper(monkeypatch, tmp_path):
+    output = tmp_path / "guix-output"
+    plugin_dir = output / "share" / "edmarketconnector" / "plugins" / "EDMCModernOverlay"
+    plugin_dir.mkdir(parents=True)
+    wrapper = output / "bin" / "edmc-modern-overlay-python"
+    wrapper.parent.mkdir()
+    wrapper.write_text("#!/bin/sh\nexec python3 \"$@\"\n", encoding="utf-8")
+    wrapper.chmod(0o755)
+    runtime = _make_runtime(monkeypatch, plugin_dir)
+    monkeypatch.setattr(load.sys, "platform", "linux")
+    monkeypatch.setattr(load.shutil, "which", lambda name: "/usr/bin/python3" if name == "python3" else None)
+
+    assert runtime._locate_overlay_python() == [str(wrapper)]
+
+
 def test_overlay_python_uses_installer_selected_interpreter_on_windows(monkeypatch, tmp_path):
     state_dir = tmp_path / "state"
     monkeypatch.setenv("EDMC_OVERLAY_STATE_DIR", str(state_dir))
