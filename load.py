@@ -3319,14 +3319,6 @@ class _PluginRuntime:
             if command:
                 return command
 
-        if sys.platform.startswith("linux"):
-            wrapper_name = "edmc-modern-overlay-python"
-            for package_root in self.plugin_dir.parents:
-                packaged_python = package_root / "bin" / wrapper_name
-                if packaged_python.is_file() and os.access(packaged_python, os.X_OK):
-                    LOGGER.debug("Using package-provided overlay Python wrapper at %s", packaged_python)
-                    return [str(packaged_python)]
-
         if sys.platform.startswith("win"):
             configured_python = self._state_dir / "overlay_python.txt"
             try:
