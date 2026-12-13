@@ -263,7 +263,7 @@ class SetupSurfaceMixin:
         )
         self._controller_mode_timer.timeout.connect(self._handle_controller_timeout)
         self._group_cache = GroupPlacementCache(
-            resolve_cache_path(root_dir),
+            resolve_cache_path(),
             debounce_seconds=self._current_mode_profile.cache_flush_seconds,
             logger=_CLIENT_LOGGER,
         )

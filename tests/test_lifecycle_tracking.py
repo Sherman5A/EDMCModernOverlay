@@ -198,6 +198,21 @@ def test_labwc_session_is_detected_as_labwc(monkeypatch, tmp_path):
     assert runtime._detect_wayland_compositor() == "labwc"
 
 
+def test_force_xwayland_overrides_inherited_qt_platform(monkeypatch, tmp_path):
+    runtime = _make_runtime(monkeypatch, tmp_path)
+    runtime._preferences.force_xwayland = True
+    runtime._preferences.dev_mode = False
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "labwc:wlroots")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "wayland")
+
+    overlay_env = runtime._build_overlay_environment()
+
+    assert overlay_env["EDMC_OVERLAY_COMPOSITOR"] == "labwc"
+    assert overlay_env["EDMC_OVERLAY_FORCE_XWAYLAND"] == "1"
+    assert overlay_env["QT_QPA_PLATFORM"] == "xcb"
+
+
 def test_overlay_python_uses_system_python_not_plugin_venv(monkeypatch, tmp_path):
     runtime = _make_runtime(monkeypatch, tmp_path)
     monkeypatch.setattr(load.sys, "platform", "linux")

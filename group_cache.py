@@ -9,6 +9,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
 
+from overlay_client.logging_utils import resolve_state_dir
+
 GROUP_CACHE_FILENAME = "overlay_group_cache.json"
 _CACHE_VERSION = 1
 
@@ -277,8 +279,7 @@ class GroupPlacementCache:
         return self._last_write_metadata.get(key)
 
 
-def resolve_cache_path(root: Optional[Path] = None) -> Path:
-    """Return the resolved cache path rooted at the given folder."""
+def resolve_cache_path() -> Path:
+    """Return the resolved cache path in the per-user runtime state directory."""
 
-    base = root if root is not None else Path(__file__).resolve().parent
-    return base / GROUP_CACHE_FILENAME
+    return resolve_state_dir() / GROUP_CACHE_FILENAME

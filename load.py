@@ -3456,7 +3456,7 @@ class _PluginRuntime:
                 env.setdefault("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1")
                 env.setdefault("QT_WAYLAND_LAYER_SHELL", "1")
             else:
-                env["QT_QPA_PLATFORM"] = env.get("QT_QPA_PLATFORM", "xcb")
+                env["QT_QPA_PLATFORM"] = "xcb" if force_xwayland else env.get("QT_QPA_PLATFORM", "xcb")
                 env.setdefault("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1")
         try:
             overrides_path = self.plugin_dir / "overlay_client" / "env_overrides.json"
