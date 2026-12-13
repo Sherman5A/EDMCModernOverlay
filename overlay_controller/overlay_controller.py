@@ -937,7 +937,6 @@ class OverlayConfigApp(tk.Tk):
         self._groupings_data = payload if isinstance(payload, dict) else {}
         options: list[str] = []
         self._idprefix_entries.clear()
-        cache_groups = self._groupings_cache.get("groups") if isinstance(self._groupings_cache, dict) else {}
         if isinstance(self._groupings_data, dict):
             for plugin_name, entry in sorted(self._groupings_data.items(), key=lambda item: item[0].casefold()):
                 if not _include_dropdown_plugin(plugin_name):
@@ -960,11 +959,7 @@ class OverlayConfigApp(tk.Tk):
                 first_parts = {_prefix(lbl) for lbl in labels}
                 show_plugin_collection = len(first_parts) > 1
                 plugin_token = _norm_token(plugin_name)
-                plugin_cache = cache_groups.get(plugin_name) if isinstance(cache_groups, dict) else {}
                 for label in labels:
-                    has_cache = isinstance(plugin_cache, dict) and isinstance(plugin_cache.get(label), dict)
-                    if not has_cache:
-                        continue
                     label_token = _norm_token(label)
                     label_has_plugin_prefix = bool(plugin_token and label_token.startswith(plugin_token))
                     show_plugin_label = show_plugin_collection and not label_has_plugin_prefix
